@@ -1318,6 +1318,18 @@ const layer = Layer.effect(
 
             if (result === "stop") return "break" as const
             if (result === "compact") {
+              const isCompactedContinuation = lastUserMsg?.parts.some(
+                (p) => p.type === "text" && p.metadata?.["compaction_continue"] === true,
+              )
+              if (isCompactedContinuation) {
+                handle.message.error = new SessionV1.ContextOverflowError({
+                  message:
+                    "Context limit exceeded even after compaction. Configured tools and prompt exceed the model's available context size.",
+                }).toObject()
+                handle.message.finish = "error"
+                yield* sessions.updateMessage(handle.message)
+                return "break" as const
+              }
               yield* compaction.create({
                 sessionID,
                 agent: lastUser.agent,

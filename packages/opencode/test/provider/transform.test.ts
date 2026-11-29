@@ -2041,6 +2041,10 @@ describe("ProviderTransform.schema - openai supported schema subset", () => {
     ["opencode", "@ai-sdk/openai"],
     ["custom-openai-compatible", "@ai-sdk/openai"],
     ["azure", "@ai-sdk/azure"],
+    ["openai-compatible", "@ai-sdk/openai-compatible"],
+    ["ollama", "@ai-sdk/openai-compatible"],
+    ["lmstudio", "@ai-sdk/openai-compatible"],
+    ["llamacpp", "@ai-sdk/openai-compatible"],
   ])("sanitizes %s models using %s", (providerID, npm) => {
     expect(
       ProviderTransform.schema(
