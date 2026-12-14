@@ -7,27 +7,32 @@ import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { Global } from "@opencode-ai/core/global"
 import { ModelsDev } from "@opencode-ai/core/models-dev"
+import { Hash } from "@opencode-ai/core/util/hash"
 import { it } from "./lib/effect"
 import { readFile, rm, writeFile, utimes, mkdir } from "fs/promises"
 import path from "path"
 
-// test/preload.ts pins OPENCODE_MODELS_PATH to a fixture so other tests can
+// test/preload.ts pins LOCALCODER_MODELS_PATH to a fixture so other tests can
 // resolve providers without network. These tests need to drive the on-disk
 // cache themselves and silence the eager refresh fork. Save/restore around
 // the suite — never leak the mutation to subsequent test files in the same
 // bun process.
-const ORIGINAL_MODELS_PATH = Flag.OPENCODE_MODELS_PATH
-const ORIGINAL_DISABLE_FETCH = Flag.OPENCODE_DISABLE_MODELS_FETCH
+const ORIGINAL_MODELS_PATH = Flag.LOCALCODER_MODELS_PATH
+const ORIGINAL_MODELS_URL = Flag.LOCALCODER_MODELS_URL
+const ORIGINAL_DISABLE_FETCH = Flag.LOCALCODER_DISABLE_MODELS_FETCH
+const TEST_MODELS_URL = "https://models.test"
 beforeAll(() => {
-  Flag.OPENCODE_MODELS_PATH = undefined
-  Flag.OPENCODE_DISABLE_MODELS_FETCH = true
+  Flag.LOCALCODER_MODELS_PATH = undefined
+  Flag.LOCALCODER_MODELS_URL = TEST_MODELS_URL
+  Flag.LOCALCODER_DISABLE_MODELS_FETCH = true
 })
 afterAll(() => {
-  Flag.OPENCODE_MODELS_PATH = ORIGINAL_MODELS_PATH
-  Flag.OPENCODE_DISABLE_MODELS_FETCH = ORIGINAL_DISABLE_FETCH
+  Flag.LOCALCODER_MODELS_PATH = ORIGINAL_MODELS_PATH
+  Flag.LOCALCODER_MODELS_URL = ORIGINAL_MODELS_URL
+  Flag.LOCALCODER_DISABLE_MODELS_FETCH = ORIGINAL_DISABLE_FETCH
 })
 
-const cacheFile = path.join(Global.Path.cache, "models.json")
+const cacheFile = path.join(Global.Path.cache, `models-${Hash.fast(TEST_MODELS_URL)}.json`)
 
 const fixture: Record<string, ModelsDev.Provider> = {
   acme: {
@@ -154,6 +159,31 @@ describe("ModelsDev Service", () => {
     }),
   )
 
+  it.live("skips remote fetch when LOCALCODER_MODELS_URL is unset", () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(initialState)
+      const previousUrl = Flag.LOCALCODER_MODELS_URL
+      const previousDisabled = Flag.LOCALCODER_DISABLE_MODELS_FETCH
+      Flag.LOCALCODER_MODELS_URL = undefined
+      Flag.LOCALCODER_DISABLE_MODELS_FETCH = false
+      try {
+        yield* provided(
+          state,
+          Effect.gen(function* () {
+            const svc = yield* ModelsDev.Service
+            yield* svc.refresh(true)
+            yield* svc.get()
+          }),
+        )
+        const final = yield* Ref.get(state)
+        expect(final.calls).toEqual([])
+      } finally {
+        Flag.LOCALCODER_MODELS_URL = previousUrl
+        Flag.LOCALCODER_DISABLE_MODELS_FETCH = previousDisabled
+      }
+    }),
+  )
+
   it.live("get() recovers from a corrupted cache file by fetching a fresh catalog", () =>
     Effect.gen(function* () {
       yield* writeCacheText("{")
@@ -161,12 +191,12 @@ describe("ModelsDev Service", () => {
       const context = yield* Layer.build(buildLayer(state))
       const result = yield* Effect.acquireUseRelease(
         Effect.sync(() => {
-          Flag.OPENCODE_DISABLE_MODELS_FETCH = false
+          Flag.LOCALCODER_DISABLE_MODELS_FETCH = false
         }),
         () => ModelsDev.Service.use((s) => s.get()).pipe(Effect.provide(context)),
         () =>
           Effect.sync(() => {
-            Flag.OPENCODE_DISABLE_MODELS_FETCH = true
+            Flag.LOCALCODER_DISABLE_MODELS_FETCH = true
           }),
       )
       expect(result).toEqual(fixture2)

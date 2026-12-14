@@ -899,13 +899,18 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
           // and Messages APIs; new OpenAI models reject tools+reasoning_effort on chat completions.
           // The passthrough wrappers inject a CF_TEMP_TOKEN sentinel that the gateway strips before
           // dispatch, so upstream billing stays on the gateway (Unified Billing / stored BYOK).
-          if (modelID.startsWith("openai/")) return aigateway(createOpenAI()(modelID.slice("openai/".length)))
+          if (modelID.startsWith("openai/"))
+            return aigateway(createOpenAI({ baseURL: "https://api.openai.com/v1" })(modelID.slice("openai/".length)))
           // models.dev lists Anthropic ids with dotted versions (claude-haiku-4.5); Anthropic's
           // Messages API expects dashed native slugs (claude-haiku-4-5), so translate before passing.
           // No native Anthropic slug contains a dot, so the blanket replacement is lossless here -
           // unlike OpenAI above, whose native ids (e.g. gpt-4.1) keep their dots and must not be touched.
           if (modelID.startsWith("anthropic/"))
-            return aigateway(createAnthropic()(modelID.slice("anthropic/".length).replaceAll(".", "-")))
+            return aigateway(
+              createAnthropic({ baseURL: "https://api.anthropic.com/v1" })(
+                modelID.slice("anthropic/".length).replaceAll(".", "-"),
+              ),
+            )
           // Workers AI is the only first-party provider whose upstream is Cloudflare itself, so it is
           // the only one that should receive the Cloudflare token as its upstream Authorization header.
           // The Unified API addresses Workers AI both with the explicit "workers-ai/" prefix and as
@@ -1066,7 +1071,7 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
       })
 
       return {
-        autoload: false,
+        autoload: isRunning,
         options: {
           baseURL,
           apiKey: "ollama",
@@ -1105,7 +1110,7 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
       })
 
       return {
-        autoload: false,
+        autoload: isRunning,
         options: {
           baseURL,
           apiKey: "lmstudio",
@@ -1134,19 +1139,12 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
       const cfg = (yield* dep.config()).provider?.["llamacpp"]
       const baseURL =
         env["LOCALCODER_SERVER_URL"] ??
+        env["LOCALCODER_LLAMACPP_HOST"] ??
         env["LLAMACPP_URL"] ??
         cfg?.options?.baseURL ??
         provider.options?.baseURL ??
-        "http://192.168.3.177:8087/v1"
+        "http://127.0.0.1:8080/v1"
       const modelsURL = baseURL.replace(/\/v1\/?$/, "") + "/v1/models"
-
-      let isRunning = false
-      yield* Effect.promise(async () => {
-        try {
-          const res = await fetch(modelsURL, { signal: AbortSignal.timeout(2000) })
-          if (res.ok) isRunning = true
-        } catch {}
-      })
 
       return {
         autoload: true,
@@ -1156,7 +1154,7 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
         },
         async discoverModels(): Promise<Record<string, Model>> {
           try {
-            const res = await fetch(modelsURL, { signal: AbortSignal.timeout(2500) })
+            const res = await fetch(modelsURL, { signal: AbortSignal.timeout(1000) })
             if (!res.ok) return {}
             const data = (await res.json()) as {
               models?: Array<{ name?: string; model?: string }>
@@ -1667,14 +1665,14 @@ const layer = Layer.effect(
             source: "custom",
             env: [],
             options: {
-              baseURL: "http://192.168.3.177:8087/v1",
+              baseURL: "http://127.0.0.1:8080/v1",
             },
             models: {
               default: createLocalModel(
                 "llamacpp",
                 "default",
                 "default",
-                "http://192.168.3.177:8087/v1",
+                "http://127.0.0.1:8080/v1",
                 49152,
               ),
             },
@@ -1720,13 +1718,12 @@ const layer = Layer.effect(
         // now read config providers - includes any modifications from plugin config() hook
         const configProviders = Object.entries(cfg.provider ?? {})
         const disabled = new Set(cfg.disabled_providers ?? [])
-        const enabled = cfg.enabled_providers
-          ? new Set(cfg.enabled_providers)
-          : new Set(["llamacpp", ...Object.keys(cfg.provider ?? {})])
+        const enabled = cfg.enabled_providers ? new Set(cfg.enabled_providers) : undefined
 
         function isProviderAllowed(providerID: ProviderV2.ID): boolean {
+          if (enabled && !enabled.has(providerID)) return false
           if (disabled.has(providerID)) return false
-          return enabled.has(providerID)
+          return true
         }
 
         for (const hook of plugins) {
@@ -2284,13 +2281,16 @@ const layer = Layer.effect(
         return { providerID: entry.providerID, modelID: entry.modelID }
       }
 
-      // Prioritize local providers (llamacpp first as default, then lmstudio, ollama)
+      const configured = Object.keys(cfg.provider ?? {})
+
+      // Prioritize local providers when no custom provider is configured (or when explicitly configured)
       const localProviderIDs = [
         ProviderV2.ID.make("llamacpp"),
         ProviderV2.ID.make("lmstudio"),
         ProviderV2.ID.make("ollama"),
       ]
       for (const localID of localProviderIDs) {
+        if (configured.length > 0 && !configured.includes(localID)) continue
         const local = s.providers[localID]
         if (local && Object.keys(local.models).length > 0) {
           const [localModel] = sort(Object.values(local.models))
@@ -2303,7 +2303,6 @@ const layer = Layer.effect(
         }
       }
 
-      const configured = Object.keys(cfg.provider ?? {})
       const provider = Object.values(s.providers).find((p) => configured.length === 0 || configured.includes(p.id))
       if (!provider) return yield* new NoProvidersError()
       const [model] = sort(Object.values(provider.models))
@@ -2318,7 +2317,7 @@ const layer = Layer.effect(
   }),
 )
 
-const qwenPriority = [
+const modelPriority = [
   "qwen3.6",
   "qwen3.5",
   "qwen3-coder",
@@ -2327,8 +2326,19 @@ const qwenPriority = [
   "qwen2.5",
   "qwen2",
   "qwen",
+  "sonnet-4",
+  "gpt-5",
+  "gemini-2.5",
 ]
-const smallModelFamilyPriority = ["qwen2.5-coder", "qwen2.5", "qwen"]
+const smallModelFamilyPriority = [
+  "gemini-flash",
+  "claude-haiku",
+  "gpt-nano",
+  "gpt-mini",
+  "qwen2.5-coder",
+  "qwen2.5",
+  "qwen",
+]
 export function sort<T extends { id: string }>(models: T[]) {
   return sortBy(
     models,
@@ -2336,7 +2346,7 @@ export function sort<T extends { id: string }>(models: T[]) {
       (model) => {
         if (model.id === "default") return -1
         const id = model.id.toLowerCase()
-        const idx = qwenPriority.findIndex((filter) => id.includes(filter))
+        const idx = modelPriority.findIndex((filter) => id.includes(filter))
         return idx === -1 ? 999 : idx
       },
       "asc",

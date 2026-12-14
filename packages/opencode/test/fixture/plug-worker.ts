@@ -56,7 +56,15 @@ function deps(msg: Msg): PlugDeps {
       await Filesystem.write(file, text)
     },
     exists: (file) => Filesystem.exists(file),
-    files: (dir, name) => [path.join(dir, `${name}.jsonc`), path.join(dir, `${name}.json`)],
+    files: (dir, name) =>
+      name === "localcoder" || name === "opencode"
+        ? [
+            path.join(dir, "localcoder.jsonc"),
+            path.join(dir, "localcoder.json"),
+            path.join(dir, "opencode.jsonc"),
+            path.join(dir, "opencode.json"),
+          ]
+        : [path.join(dir, `${name}.jsonc`), path.join(dir, `${name}.json`)],
     global: msg.globalDir ?? path.join(msg.dir, ".global"),
   }
 }

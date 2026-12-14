@@ -36,7 +36,7 @@ Todos os campos são opcionais:
   "provider": {
     "llamacpp": {
       "options": {
-        "baseURL": "http://192.168.3.177:8087/v1"
+        "baseURL": "http://127.0.0.1:8080/v1"
       }
     }
   },

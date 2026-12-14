@@ -57,8 +57,6 @@ const TOP_LEVEL = [
   "models",
   "stats",
   "export",
-  "import",
-  "github",
   "pr",
   "session",
   "plugin",
@@ -80,8 +78,6 @@ const SUBCOMMANDS = [
   ["agent", "list"],
   ["session", "list"],
   ["session", "delete"],
-  ["github", "install"],
-  ["github", "run"],
   ["db", "path"],
 ] as const
 

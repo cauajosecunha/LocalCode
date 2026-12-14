@@ -4,9 +4,6 @@ import { Flag } from "@opencode-ai/core/flag/flag"
 import { ConfigProvider, Effect, Layer, Option } from "effect"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import {
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
   HttpRouter,
   HttpServer,
   HttpServerRequest,
@@ -23,18 +20,18 @@ import { testEffect } from "../lib/effect"
 const testStateLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const original = {
-      OPENCODE_SERVER_PASSWORD: Flag.OPENCODE_SERVER_PASSWORD,
-      OPENCODE_SERVER_USERNAME: Flag.OPENCODE_SERVER_USERNAME,
-      envPassword: process.env.OPENCODE_SERVER_PASSWORD,
-      envUsername: process.env.OPENCODE_SERVER_USERNAME,
+      LOCALCODER_SERVER_PASSWORD: Flag.LOCALCODER_SERVER_PASSWORD,
+      LOCALCODER_SERVER_USERNAME: Flag.LOCALCODER_SERVER_USERNAME,
+      envPassword: process.env.LOCALCODER_SERVER_PASSWORD,
+      envUsername: process.env.LOCALCODER_SERVER_USERNAME,
     }
 
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        Flag.OPENCODE_SERVER_PASSWORD = original.OPENCODE_SERVER_PASSWORD
-        Flag.OPENCODE_SERVER_USERNAME = original.OPENCODE_SERVER_USERNAME
-        restoreEnv("OPENCODE_SERVER_PASSWORD", original.envPassword)
-        restoreEnv("OPENCODE_SERVER_USERNAME", original.envUsername)
+        Flag.LOCALCODER_SERVER_PASSWORD = original.LOCALCODER_SERVER_PASSWORD
+        Flag.LOCALCODER_SERVER_USERNAME = original.LOCALCODER_SERVER_USERNAME
+        restoreEnv("LOCALCODER_SERVER_PASSWORD", original.envPassword)
+        restoreEnv("LOCALCODER_SERVER_USERNAME", original.envUsername)
       }),
     )
   }),
@@ -64,8 +61,8 @@ function app(input?: { password?: string; username?: string }) {
       Layer.provide(
         ConfigProvider.layer(
           ConfigProvider.fromUnknown({
-            OPENCODE_SERVER_PASSWORD: input?.password,
-            OPENCODE_SERVER_USERNAME: input?.username,
+            LOCALCODER_SERVER_PASSWORD: input?.password,
+            LOCALCODER_SERVER_USERNAME: input?.username,
           }),
         ),
       ),
@@ -89,24 +86,21 @@ function app(input?: { password?: string; username?: string }) {
 function uiApp(input?: {
   password?: string
   username?: string
-  client?: Layer.Layer<HttpClient.HttpClient>
   disableEmbeddedWebUi?: boolean
 }) {
   const handler = HttpRouter.toWebHandler(
     HttpRouter.use((router) =>
       Effect.gen(function* () {
         const fs = yield* FSUtil.Service
-        const client = yield* HttpClient.HttpClient
         const flags = yield* RuntimeFlags.Service
         yield* router.add("*", "/*", (request) =>
-          serveUIEffect(request, { fs, client, disableEmbeddedWebUi: flags.disableEmbeddedWebUi }),
+          serveUIEffect(request, { fs, disableEmbeddedWebUi: flags.disableEmbeddedWebUi }),
         )
       }),
     ).pipe(
       Layer.provide(authorizationRouterMiddleware.layer.pipe(Layer.provide(authConfigLayer(input)))),
       Layer.provide([
         fsUtilLayer,
-        input?.client ?? httpClient(new Response("ui")),
         RuntimeFlags.layer({ disableEmbeddedWebUi: input?.disableEmbeddedWebUi ?? false }),
         HttpServer.layerServices,
       ]),
@@ -128,34 +122,31 @@ function uiApp(input?: {
 }
 
 function routeOrderingApp() {
-  let proxiedUrl: string | undefined
+  let hitFallback = false
   const handler = HttpRouter.toWebHandler(
     HttpRouter.use((router) =>
       Effect.gen(function* () {
         const fs = yield* FSUtil.Service
-        const client = yield* HttpClient.HttpClient
         const flags = yield* RuntimeFlags.Service
         yield* router.add("GET", "/session/:sessionID", () =>
           Effect.succeed(HttpServerResponse.jsonUnsafe({ error: "Not Found" }, { status: 404 })),
         )
-        yield* router.add("*", "/*", (request) =>
-          serveUIEffect(request, { fs, client, disableEmbeddedWebUi: flags.disableEmbeddedWebUi }),
-        )
+        yield* router.add("*", "/*", (request) => {
+          hitFallback = true
+          return serveUIEffect(request, { fs, disableEmbeddedWebUi: flags.disableEmbeddedWebUi })
+        })
       }),
     ).pipe(
       Layer.provide([
         fsUtilLayer,
         RuntimeFlags.layer({ disableEmbeddedWebUi: true }),
-        httpClient(new Response("ui"), (request) => {
-          proxiedUrl = request.url
-        }),
         HttpServer.layerServices,
       ]),
     ),
     { disableLogger: true },
   ).handler
   return {
-    proxiedUrl: () => proxiedUrl,
+    hitFallback: () => hitFallback,
     request(input: string | URL | Request, init?: RequestInit) {
       return Effect.promise(() =>
         Promise.resolve(
@@ -169,133 +160,37 @@ function routeOrderingApp() {
   }
 }
 
-function httpClient(response: Response, onRequest?: (request: HttpClientRequest.HttpClientRequest) => void) {
-  return Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request) => {
-      onRequest?.(request)
-      return Effect.succeed(HttpClientResponse.fromWeb(request, response))
-    }),
-  )
-}
-
 function responseText(response: Response) {
   return Effect.promise(() => response.text())
 }
 
 describe("HttpApi UI fallback", () => {
-  it.live("serves the web UI through the HTTP API app", () =>
+  it.live("returns 404 when embedded web UI is disabled (offline mode)", () =>
     Effect.gen(function* () {
-      let proxiedUrl: string | undefined
-
       const response = yield* uiApp({
         disableEmbeddedWebUi: true,
-        client: httpClient(
-          new Response("<html>opencode</html>", { headers: { "content-type": "text/html" } }),
-          (request) => {
-            proxiedUrl = request.url
-          },
-        ),
       }).request("/")
 
-      expect(response.status).toBe(200)
-      expect(response.headers.get("content-type")).toContain("text/html")
-      expect(yield* responseText(response)).toBe("<html>opencode</html>")
-      expect(proxiedUrl).toBe("https://app.opencode.ai/")
+      expect(response.status).toBe(404)
+      expect(yield* responseText(response)).toContain("Not Found")
     }),
   )
 
-  it.live("strips upstream transfer encoding headers from proxied assets", () =>
+  it.live("returns 404 for asset requests when embedded web UI is disabled", () =>
     Effect.gen(function* () {
-      let proxiedUrl: string | undefined
-
       const response = yield* Effect.gen(function* () {
         const fs = yield* FSUtil.Service
-        const client = yield* HttpClient.HttpClient
         const flags = yield* RuntimeFlags.Service
         return yield* serveUIEffect(HttpServerRequest.fromWeb(new Request("http://localhost/assets/app.js")), {
           fs,
-          client,
           disableEmbeddedWebUi: flags.disableEmbeddedWebUi,
         })
       }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            RuntimeFlags.layer({ disableEmbeddedWebUi: true }),
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make((request) => {
-                proxiedUrl = request.url
-                return Effect.succeed(
-                  HttpClientResponse.fromWeb(
-                    request,
-                    new Response("console.log('ok')", {
-                      headers: {
-                        "content-encoding": "br",
-                        "content-length": "999",
-                        "content-type": "text/javascript",
-                      },
-                    }),
-                  ),
-                )
-              }),
-            ),
-          ),
-        ),
+        Effect.provide(RuntimeFlags.layer({ disableEmbeddedWebUi: true })),
         Effect.map(HttpServerResponse.toWeb),
       )
 
-      expect(response.status).toBe(200)
-      expect(proxiedUrl).toBe("https://app.opencode.ai/assets/app.js")
-      expect(response.headers.get("content-encoding")).toBeNull()
-      expect(response.headers.get("content-length")).not.toBe("999")
-      expect(response.headers.get("content-type")).toContain("text/javascript")
-      expect(yield* responseText(response)).toBe("console.log('ok')")
-    }),
-  )
-
-  // Regression for #25698 (Ope): upstream `transfer-encoding: chunked` was
-  // forwarded through the proxy while the proxy itself re-frames the body,
-  // causing browsers to fail with `ERR_INVALID_CHUNKED_ENCODING`.
-  it.live("strips upstream transfer-encoding header from proxied assets", () =>
-    Effect.gen(function* () {
-      const response = yield* Effect.gen(function* () {
-        const fs = yield* FSUtil.Service
-        const client = yield* HttpClient.HttpClient
-        const flags = yield* RuntimeFlags.Service
-        return yield* serveUIEffect(HttpServerRequest.fromWeb(new Request("http://localhost/")), {
-          fs,
-          client,
-          disableEmbeddedWebUi: flags.disableEmbeddedWebUi,
-        })
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            RuntimeFlags.layer({ disableEmbeddedWebUi: true }),
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make((request) =>
-                Effect.succeed(
-                  HttpClientResponse.fromWeb(
-                    request,
-                    new Response("<html>opencode</html>", {
-                      headers: {
-                        "transfer-encoding": "chunked",
-                        "content-type": "text/html",
-                      },
-                    }),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-        Effect.map(HttpServerResponse.toWeb),
-      )
-
-      expect(response.status).toBe(200)
-      expect(response.headers.get("transfer-encoding")).toBeNull()
-      expect(yield* responseText(response)).toBe("<html>opencode</html>")
+      expect(response.status).toBe(404)
     }),
   )
 
@@ -362,7 +257,7 @@ describe("HttpApi UI fallback", () => {
       const response = yield* server.request("/session/ses_nope")
 
       expect(response.status).toBe(404)
-      expect(server.proxiedUrl()).toBeUndefined()
+      expect(server.hitFallback()).toBe(false)
     }),
   )
 
@@ -385,11 +280,9 @@ describe("HttpApi UI fallback", () => {
         password: "secret",
         username: "opencode",
         disableEmbeddedWebUi: true,
-        client: httpClient(new Response("<html>opencode</html>", { headers: { "content-type": "text/html" } })),
       }).request(`/?auth_token=${btoa("opencode:secret")}`)
 
-      expect(response.status).toBe(200)
-      expect(yield* responseText(response)).toBe("<html>opencode</html>")
+      expect(response.status).toBe(404)
     }),
   )
 
@@ -403,7 +296,7 @@ describe("HttpApi UI fallback", () => {
         headers: { authorization: `Basic ${btoa("opencode:secret")}` },
       })
 
-      expect(response.status).toBe(200)
+      expect(response.status).toBe(404)
     }),
   )
 
@@ -417,7 +310,7 @@ describe("HttpApi UI fallback", () => {
         headers: { authorization: `Basic ${btoa("opencode:sec:ret")}` },
       })
 
-      expect(response.status).toBe(200)
+      expect(response.status).toBe(404)
     }),
   )
 
@@ -433,7 +326,6 @@ describe("HttpApi UI fallback", () => {
           password: "secret",
           username: "opencode",
           disableEmbeddedWebUi: true,
-          client: httpClient(new Response("ok")),
         }).request(path)
         expect(response.status).not.toBe(401)
       }

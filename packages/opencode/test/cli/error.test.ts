@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test"
-import { AccountTransportError } from "../../src/account/schema"
 import { FormatError } from "../../src/cli/error"
 import { UI } from "../../src/cli/ui"
 
@@ -9,13 +8,13 @@ describe("cli.error", () => {
       {
         tag: "ConfigJsonError",
         data: { path: "/tmp/opencode.jsonc", message: "Unexpected token" },
-        expected: "Config file at /tmp/opencode.jsonc is not valid JSON(C): Unexpected token",
+        expected: "Arquivo de configuração em /tmp/opencode.jsonc não é um JSON(C) válido: Unexpected token",
       },
       {
         tag: "ConfigDirectoryTypoError",
-        data: { path: "/tmp/opencode.jsonc", dir: ".opencode", suggestion: "opencode" },
+        data: { path: "/tmp/opencode.jsonc", dir: ".localcoder", suggestion: "opencode" },
         expected:
-          'Directory ".opencode" in /tmp/opencode.jsonc is not valid. Rename the directory to "opencode" or remove it. This is a common typo.',
+          'Diretório ".localcoder" em /tmp/opencode.jsonc é inválido. Renomeie o diretório para "opencode" ou remova-o.',
       },
       {
         tag: "ConfigFrontmatterError",
@@ -45,23 +44,10 @@ describe("cli.error", () => {
       message:
         '\n--- JSONC Input ---\n{\n  "model": \n}\n--- Errors ---\nValueExpected at line 3, column 1\n   Line 3: }\n          ^\n--- End ---',
     }
-    const expected = `Config file at ${data.path} is not valid JSON(C): ${data.message}`
+    const expected = `Arquivo de configuração em ${data.path} não é um JSON(C) válido: ${data.message}`
 
     expect(FormatError({ name: "ConfigJsonError", data })).toBe(expected)
     expect(FormatError({ _tag: "ConfigJsonError", ...data })).toBe(expected)
-  })
-
-  test("formats account transport errors clearly", () => {
-    const error = new AccountTransportError({
-      method: "POST",
-      url: "https://console.opencode.ai/auth/device/code",
-    })
-
-    const formatted = FormatError(error)
-
-    expect(formatted).toContain("Could not reach POST https://console.opencode.ai/auth/device/code.")
-    expect(formatted).toContain("This failed before the server returned an HTTP response.")
-    expect(formatted).toContain("Check your network, proxy, or VPN configuration and try again.")
   })
 
   test("formats legacy and tagged provider model errors the same way", () => {
@@ -71,10 +57,10 @@ describe("cli.error", () => {
       suggestions: ["claude-sonnet-4"],
     }
     const expected = [
-      "Model not found: anthropic/claude-sonet-4",
-      "Did you mean: claude-sonnet-4",
-      "Try: `opencode models` to list available models",
-      "Or check your config (opencode.json) provider/model names",
+      "Modelo não encontrado: anthropic/claude-sonet-4",
+      "Você quis dizer: claude-sonnet-4",
+      "Tente: `localcode models` para listar modelos disponíveis",
+      "Ou verifique os nomes no seu arquivo de configuração (localcoder.json)",
     ].join("\n")
 
     expect(FormatError({ name: "ProviderModelNotFoundError", data })).toBe(expected)
@@ -83,7 +69,7 @@ describe("cli.error", () => {
 
   test("formats legacy and tagged provider init errors the same way", () => {
     const data = { providerID: "anthropic" }
-    const expected = 'Failed to initialize provider "anthropic". Check credentials and configuration.'
+    const expected = 'Falha ao inicializar o provedor "anthropic". Verifique as credenciais e configurações.'
 
     expect(FormatError({ name: "ProviderInitError", data })).toBe(expected)
     expect(FormatError({ _tag: "ProviderInitError", ...data })).toBe(expected)

@@ -127,7 +127,7 @@ async function opencodeFiles(input: { directories: string[]; cwd: string }) {
     files.push(...ConfigPaths.fileInDirectory(dir, "localcoder"))
     files.push(...ConfigPaths.fileInDirectory(dir, "opencode"))
   }
-  if (Flag.OPENCODE_CONFIG) files.push(Flag.OPENCODE_CONFIG)
+  if (Flag.LOCALCODER_CONFIG) files.push(Flag.LOCALCODER_CONFIG)
 
   const existing = await Promise.all(
     unique(files).map(async (file) => {

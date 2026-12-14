@@ -542,7 +542,7 @@ describe("tool.shell permissions", () => {
           item,
           Effect.acquireUseRelease(
             Effect.sync(() => {
-              const key = "OPENCODE_TEST_MISSING"
+              const key = "LOCALCODER_TEST_MISSING"
               const prev = process.env[key]
               delete process.env[key]
               return { key, prev }
@@ -1017,7 +1017,7 @@ describe("tool.shell abort", () => {
           const collected: string[] = []
           const res = yield* run(
             {
-              command: `echo before && sleep 30`,
+              command: PS.has(sh()) ? `echo before; sleep 30` : `echo before && sleep 30`,
             },
             {
               ...ctx,
@@ -1112,7 +1112,9 @@ describe("tool.shell abort", () => {
         const updates: string[] = []
         const result = yield* run(
           {
-            command: `echo first && sleep 0.1 && echo second`,
+            command: PS.has(sh())
+              ? `echo first; Start-Sleep -Milliseconds 150; echo second`
+              : `echo first && sleep 0.1 && echo second`,
           },
           {
             ...ctx,

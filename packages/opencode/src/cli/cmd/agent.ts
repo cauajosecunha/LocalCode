@@ -3,6 +3,7 @@ import * as prompts from "@clack/prompts"
 import { UI } from "../ui"
 import { Global } from "@opencode-ai/core/global"
 import path from "path"
+import { existsSync } from "fs"
 import fs from "fs/promises"
 import { Filesystem } from "@/util/filesystem"
 import matter from "gray-matter"
@@ -108,7 +109,11 @@ const AgentCreateCommand = effectCmd({
           if (prompts.isCancel(scopeResult)) throw new UI.CancelledError()
           scope = scopeResult
         }
-        targetPath = path.join(scope === "global" ? Global.Path.config : path.join(ctx.worktree, ".opencode"), "agents")
+        const projectDir =
+          existsSync(path.join(ctx.worktree, ".localcoder")) || !existsSync(path.join(ctx.worktree, ".opencode"))
+            ? path.join(ctx.worktree, ".localcoder")
+            : path.join(ctx.worktree, ".opencode")
+        targetPath = path.join(scope === "global" ? Global.Path.config : projectDir, "agents")
       }
 
       // Get description
