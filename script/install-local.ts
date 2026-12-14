@@ -16,7 +16,7 @@ if (!fs.existsSync(targetDir)) {
 const distDir = path.join(
   import.meta.dirname,
   "../packages/opencode/dist",
-  `opencode-${process.platform === "win32" ? "windows" : process.platform}-${process.arch}/bin`,
+  `localcoder-${process.platform === "win32" ? "windows" : process.platform}-${process.arch}/bin`,
 )
 
 const localcodeSrc = path.join(distDir, `localcode${exeExt}`)
