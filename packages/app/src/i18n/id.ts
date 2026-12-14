@@ -188,10 +188,6 @@ export const dict = {
   "command.session.compact.description": "Ringkas sesi untuk mengurangi ukuran konteks",
   "command.session.fork": "Fork dari pesan",
   "command.session.fork.description": "Buat sesi baru dari pesan sebelumnya",
-  "command.session.share": "Bagikan sesi",
-  "command.session.share.description": "Bagikan sesi ini dan salin URL ke papan klip",
-  "command.session.unshare": "Hentikan berbagi",
-  "command.session.unshare.description": "Hentikan berbagi sesi ini",
 
   "command.session.export": "Ekspor sesi",
   "command.session.export.description": "Ekspor transkrip sesi lengkap sebagai JSON",
@@ -660,17 +656,6 @@ export const dict = {
   "toast.context.noLineSelection.title": "Tidak ada pilihan baris",
   "toast.context.noLineSelection.description": "Pilih rentang baris di tab berkas terlebih dahulu.",
 
-  "toast.session.share.copyFailed.title": "Gagal menyalin URL ke papan klip",
-  "toast.session.share.success.title": "Sesi dibagikan",
-  "toast.session.share.success.description": "URL berbagi disalin ke papan klip!",
-  "toast.session.share.failed.title": "Gagal membagikan sesi",
-  "toast.session.share.failed.description": "Terjadi kesalahan saat membagikan sesi",
-
-  "toast.session.unshare.success.title": "Berbagi sesi dihentikan",
-  "toast.session.unshare.success.description": "Berbagi sesi berhasil dihentikan!",
-  "toast.session.unshare.failed.title": "Gagal menghentikan berbagi sesi",
-  "toast.session.unshare.failed.description": "Terjadi kesalahan saat menghentikan berbagi sesi",
-
   "toast.session.export.success.title": "Sesi diekspor",
   "toast.session.export.success.description": "Sesi disimpan ke {{filename}}",
   "toast.session.export.failed.title": "Gagal mengekspor sesi",
@@ -689,8 +674,6 @@ export const dict = {
   "error.page.description.localServerStartup": "Terjadi kesalahan saat memulai server lokal.",
   "error.page.details.label": "Detail Kesalahan",
   "error.page.action.restart": "Mulai Ulang",
-  "error.page.action.report": "Laporkan Kesalahan",
-  "error.page.action.reported": "Kesalahan Dilaporkan",
   "error.page.action.exportLogs": "Ekspor Log",
   "error.page.action.checking": "Memeriksa...",
   "error.page.action.checkUpdates": "Periksa pembaruan",
@@ -872,18 +855,7 @@ export const dict = {
   "status.popover.tab.plugins": "Plugin",
   "status.popover.action.manageServers": "Kelola server",
 
-  "session.share.popover.title": "Publikasikan di web",
-  "session.share.popover.description.shared": "Sesi ini publik di web. Siapa pun dengan tautan dapat mengaksesnya.",
-  "session.share.popover.description.unshared":
-    "Bagikan sesi secara publik di web. Siapa pun dengan tautan dapat mengaksesnya.",
-  "session.share.action.share": "Bagikan",
-  "session.share.action.publish": "Publikasikan",
-  "session.share.action.publishing": "Mempublikasikan...",
-  "session.share.action.unpublish": "Batalkan publikasi",
-  "session.share.action.unpublishing": "Membatalkan publikasi...",
-  "session.share.action.view": "Lihat",
-  "session.share.copy.copied": "Tersalin",
-  "session.share.copy.copyLink": "Salin tautan",
+  "common.copied": "Tersalin",
 
   "lsp.tooltip.none": "Tidak ada server LSP",
   "lsp.label.connected": "{{count}} LSP",

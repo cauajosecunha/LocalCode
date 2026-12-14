@@ -264,16 +264,13 @@ export async function installWslDistro(name: string, opts?: RunWslOptions) {
   )
 }
 
-export async function installWslOpencode(version: string, distro: string, opts?: RunWslOptions) {
-  return runInteractiveCommand(
-    resolveSystem32Command("wsl.exe"),
-    wslArgs(
-      ["bash", "-lc", `curl -fsSL https://opencode.ai/install | bash -s -- --version ${shellEscape(version)}`],
-      distro,
-    ),
-    withTimeout(opts, DEFAULT_WSL_INSTALL_TIMEOUT_MS),
-    DEFAULT_WSL_INSTALL_TIMEOUT_MS,
-  )
+export async function installWslOpencode(_version: string, _distro: string, _opts?: RunWslOptions): Promise<WslCommandResult> {
+  return {
+    code: 1,
+    signal: null,
+    stdout: "",
+    stderr: "Instalação automática via opencode.ai desativada. Instale 'localcoder' ou 'localcode' manualmente no WSL.",
+  }
 }
 
 export async function probeWslDistro(name: string, opts?: RunWslOptions): Promise<WslDistroProbe> {
@@ -311,7 +308,13 @@ export async function resolveWslOpencode(distro: string, opts?: RunWslOptions) {
   return firstLine(
     (
       await runWslSh(
-        'if [ -x "$HOME/.opencode/bin/opencode" ]; then printf "%s\\n" "$HOME/.opencode/bin/opencode"; fi',
+        [
+          'for cmd in localcoder localcode "$HOME/.bun/bin/localcoder" "$HOME/.bun/bin/localcode" "$HOME/.localcoder/bin/localcoder" "$HOME/.opencode/bin/opencode"; do',
+          '  if [ -x "$cmd" ]; then printf "%s\\n" "$cmd"; exit 0; fi',
+          '  resolved=$(command -v "$cmd" 2>/dev/null || true)',
+          '  if [ -n "$resolved" ] && [ -x "$resolved" ]; then printf "%s\\n" "$resolved"; exit 0; fi',
+          "done",
+        ].join("\n"),
         distro,
         opts,
       )
