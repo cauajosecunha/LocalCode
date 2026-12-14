@@ -29,7 +29,7 @@ Com o LocalCoder, você pode interagir com modelos executados diretamente no seu
 ## ✨ Principais Recursos
 
 - 🖥️ **Local-First & Plug-and-Play**:
-  - **Servidor Dedicado llama.cpp (Padrão Primário)**: Conexão automática com seu servidor em `http://192.168.3.177:8087` (rodando `Qwen3.6-35B-A3B-Claude-4.7-Mini` com janela de 49.152 tokens).
+  - **Servidor Dedicado llama.cpp (Padrão Primário)**: Conexão automática com seu servidor OpenAI-compatível em `http://127.0.0.1:8080/v1` (janela padrão de 49.152 tokens).
   - Detecção e conexão automática com **LM Studio** (`http://127.0.0.1:1234`) e **Ollama** (`http://127.0.0.1:11434`).
   - Reconhecimento automático dos modelos carregados na sua rede/máquina em tempo real via `/v1/models`.
   - Seleção inteligente de modelo padrão focada em programação (`qwen3.6`, `qwen2.5-coder`, `deepseek-coder`, etc.).
@@ -50,7 +50,7 @@ Com o LocalCoder, você pode interagir com modelos executados diretamente no seu
 
 ## 📦 Provedores Suportados
 
-1. **llama.cpp Server (Padrão)**: `http://192.168.3.177:8087` (ou via variável `LOCALCODER_LLAMACPP_HOST`).
+1. **Servidor OpenAI-compatível (Padrão)**: `http://127.0.0.1:8080/v1` (ou via variável `LOCALCODER_SERVER_URL` / `LOCALCODER_LLAMACPP_HOST`).
 2. **LM Studio**: `http://127.0.0.1:1234/v1`.
 3. **Ollama**: `http://127.0.0.1:11434/v1`.
 
