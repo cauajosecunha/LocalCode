@@ -1,29 +1,34 @@
 import { describe, expect, test } from "bun:test"
-import { normalizeCustomProviderID, providerOptions } from "../../../../src/component/dialog-provider"
+import {
+  deriveCustomProviderID,
+  normalizeCustomProviderID,
+  providerOptions,
+} from "../../../../src/component/dialog-provider"
 
 describe("providerOptions", () => {
-  test("includes a synthetic Other option for custom providers", () => {
-    expect(providerOptions([{ id: "openai", name: "OpenAI" }]).at(-1)).toMatchObject({
-      title: "Other",
-      description: "Custom provider",
-      category: "Providers",
+  test("includes a synthetic OpenAI-Compatible option for self-hosted custom providers", () => {
+    expect(providerOptions([{ id: "llamacpp", name: "Llama.cpp (Local)" }]).at(-1)).toMatchObject({
+      title: "OpenAI-Compatible",
+      description: "Adicionar API auto-hospedada (vLLM, LocalAI, etc.)",
+      category: "Self-Hosted",
     })
   })
 
-  test("does not use Other as the generic provider category", () => {
-    expect(providerOptions([{ id: "mistral", name: "Mistral" }])[0]?.category).toBe("Providers")
+  test("groups built-in local engines under Self-Hosted and user-defined ones under Custom", () => {
+    expect(providerOptions([{ id: "meu-vllm", name: "Meu vLLM" }])[0]?.category).toBe("Custom")
+    expect(providerOptions([{ id: "llamacpp", name: "Llama.cpp (Local)" }])[0]?.category).toBe("Self-Hosted")
   })
 
-  test("keeps popular providers first and sorts the rest alphabetically", () => {
+  test("keeps self-hosted engines in priority order and sorts custom providers alphabetically", () => {
     expect(
       providerOptions([
-        { id: "openai", name: "OpenAI" },
-        { id: "custom-z", name: "Zebra Provider" },
-        { id: "anthropic", name: "Anthropic" },
-        { id: "mistral", name: "Mistral" },
-        { id: "aws", name: "AWS Bedrock" },
+        { id: "ollama", name: "Ollama (Local)" },
+        { id: "custom-z", name: "Zebra Local" },
+        { id: "llamacpp", name: "Llama.cpp (Local)" },
+        { id: "custom-a", name: "Alpha Local" },
+        { id: "lmstudio", name: "LM Studio (Local)" },
       ]).map((option) => option.value),
-    ).toEqual(["openai", "anthropic", "aws", "mistral", "custom-z", "__opencode_custom_provider__"])
+    ).toEqual(["llamacpp", "lmstudio", "ollama", "custom-a", "custom-z", "__opencode_custom_provider__"])
   })
 
   test("does not collide with a configured provider named other", () => {
@@ -37,5 +42,11 @@ describe("providerOptions", () => {
     expect(normalizeCustomProviderID("@ai-sdk/custom-provider")).toBe("custom-provider")
     expect(normalizeCustomProviderID("-custom-provider")).toBeUndefined()
     expect(normalizeCustomProviderID("Custom Provider")).toBeUndefined()
+  })
+
+  test("derives unique slug ids from provider display names", () => {
+    expect(deriveCustomProviderID("Meu vLLM Local")).toBe("meu-vllm-local")
+    expect(deriveCustomProviderID("Meu vLLM Local", ["meu-vllm-local"])).toBe("meu-vllm-local-2")
+    expect(deriveCustomProviderID("!!!")).toBe("openai-compatible")
   })
 })

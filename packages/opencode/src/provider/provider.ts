@@ -1309,7 +1309,12 @@ export function toPublicInfo(provider: Info): Info {
 }
 
 export function defaultModelIDs<T extends { models: Record<string, { id: string }> }>(providers: Record<string, T>) {
-  return mapValues(providers, (item) => sort(Object.values(item.models))[0].id)
+  return Object.fromEntries(
+    Object.entries(providers).flatMap(([id, item]) => {
+      const first = sort(Object.values(item.models))[0]
+      return first ? [[id, first.id] as const] : []
+    }),
+  )
 }
 
 export class ModelNotFoundError extends Schema.TaggedErrorClass<ModelNotFoundError>()("ProviderModelNotFoundError", {
@@ -1655,6 +1660,8 @@ const layer = Layer.effect(
               default: createLocalModel("lmstudio", "default", "default", "http://127.0.0.1:1234/v1"),
             },
           }
+        } else {
+          database["lmstudio"].name = "LM Studio (Local)"
         }
 
         if (!database["llamacpp"]) {
@@ -1717,6 +1724,12 @@ const layer = Layer.effect(
 
         // now read config providers - includes any modifications from plugin config() hook
         const configProviders = Object.entries(cfg.provider ?? {})
+        const configuredIDs = new Set(configProviders.map(([id]) => ProviderV2.ID.make(id)))
+        const selfHostedIDs = new Set([
+          ProviderV2.ID.make("llamacpp"),
+          ProviderV2.ID.make("lmstudio"),
+          ProviderV2.ID.make("ollama"),
+        ])
         const disabled = new Set(cfg.disabled_providers ?? [])
         const enabled = cfg.enabled_providers ? new Set(cfg.enabled_providers) : undefined
 
@@ -1724,6 +1737,14 @@ const layer = Layer.effect(
           if (enabled && !enabled.has(providerID)) return false
           if (disabled.has(providerID)) return false
           return true
+        }
+
+        function isImplicitLoadAllowed(providerID: ProviderV2.ID): boolean {
+          if (!isProviderAllowed(providerID)) return false
+          if (selfHostedIDs.has(providerID)) return true
+          if (configuredIDs.has(providerID)) return true
+          if (enabled?.has(providerID)) return true
+          return false
         }
 
         for (const hook of plugins) {
@@ -1854,11 +1875,11 @@ const layer = Layer.effect(
           database[providerID] = parsed
         }
 
-        // load env
+        // load env (only self-hosted or explicitly declared in localcoder.json)
         const envs = yield* env.all()
         for (const [id, provider] of Object.entries(database)) {
           const providerID = ProviderV2.ID.make(id)
-          if (!isProviderAllowed(providerID)) continue
+          if (!isImplicitLoadAllowed(providerID)) continue
           const apiKey = provider.env.map((item) => envs[item]).find(Boolean)
           if (!apiKey) continue
           mergeProvider(providerID, {
@@ -1867,11 +1888,11 @@ const layer = Layer.effect(
           })
         }
 
-        // load apikeys
+        // load apikeys (only self-hosted or explicitly declared in localcoder.json)
         const auths = yield* auth.all().pipe(Effect.orDie)
         for (const [id, provider] of Object.entries(auths)) {
           const providerID = ProviderV2.ID.make(id)
-          if (!isProviderAllowed(providerID)) continue
+          if (!isImplicitLoadAllowed(providerID)) continue
           if (provider.type === "api") {
             mergeProvider(providerID, {
               source: "api",
@@ -1884,7 +1905,7 @@ const layer = Layer.effect(
         for (const plugin of plugins) {
           if (!plugin.auth) continue
           const providerID = ProviderV2.ID.make(plugin.auth.provider)
-          if (!isProviderAllowed(providerID)) continue
+          if (!isImplicitLoadAllowed(providerID)) continue
 
           const stored = yield* auth.get(providerID).pipe(Effect.orDie)
           if (!stored) continue
@@ -1903,7 +1924,7 @@ const layer = Layer.effect(
 
         for (const [id, fn] of Object.entries(custom(dep))) {
           const providerID = ProviderV2.ID.make(id)
-          if (!isProviderAllowed(providerID)) continue
+          if (!isImplicitLoadAllowed(providerID)) continue
           const data = database[providerID]
           if (!data) {
             continue
@@ -1927,6 +1948,48 @@ const layer = Layer.effect(
           if (provider.name) partial.name = provider.name
           if (provider.options) partial.options = provider.options
           mergeProvider(providerID, partial)
+        }
+
+        // Discover models dynamically for custom OpenAI-compatible config providers with no fixed models
+        for (const [id, providerCfg] of configProviders) {
+          const providerID = ProviderV2.ID.make(id)
+          if (selfHostedIDs.has(providerID) || discoveryLoaders[providerID]) continue
+          if (!isProviderAllowed(providerID)) continue
+          const entry = providers[providerID]
+          if (!entry || Object.keys(entry.models).length > 0) continue
+          const baseURL = typeof entry.options?.baseURL === "string" ? entry.options.baseURL : undefined
+          const npm = providerCfg.npm ?? modelsDev[providerID]?.npm ?? "@ai-sdk/openai-compatible"
+          if (!baseURL || !npm.includes("@ai-sdk/openai-compatible")) continue
+
+          const trimmed = baseURL.replace(/\/+$/, "")
+          const modelsURL = /\/v\d+$/.test(trimmed) ? `${trimmed}/models` : `${trimmed}/v1/models`
+          const apiKey =
+            entry.key ?? (typeof entry.options?.apiKey === "string" ? entry.options.apiKey : undefined)
+          const customHeaders =
+            entry.options?.headers && typeof entry.options.headers === "object"
+              ? (entry.options.headers as Record<string, string>)
+              : {}
+
+          discoveryLoaders[providerID] = async (): Promise<Record<string, Model>> => {
+            try {
+              const headers: Record<string, string> = { ...customHeaders }
+              if (apiKey && !Object.keys(headers).some((k) => k.toLowerCase() === "authorization")) {
+                headers["Authorization"] = `Bearer ${apiKey}`
+              }
+              const res = await fetch(modelsURL, { headers, signal: AbortSignal.timeout(2000) })
+              if (!res.ok) return {}
+              const data = (await res.json()) as { data?: Array<{ id?: string; meta?: { n_ctx?: number } }> }
+              if (!Array.isArray(data.data)) return {}
+              const result: Record<string, Model> = {}
+              for (const item of data.data) {
+                if (typeof item.id !== "string" || item.id.length === 0) continue
+                result[item.id] = createLocalModel(providerID, item.id, item.id, baseURL, item.meta?.n_ctx ?? 49152)
+              }
+              return result
+            } catch {
+              return {}
+            }
+          }
         }
 
         for (const [id, loader] of Object.entries(discoveryLoaders)) {

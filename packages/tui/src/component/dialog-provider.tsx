@@ -17,12 +17,8 @@ import { useClipboard } from "../context/clipboard"
 
 const PROVIDER_PRIORITY: Record<string, number> = {
   llamacpp: 0,
-  opencode: 1,
-  "opencode-go": 2,
-  openai: 3,
-  "github-copilot": 4,
-  anthropic: 5,
-  google: 6,
+  lmstudio: 1,
+  ollama: 2,
 }
 
 const CUSTOM_PROVIDER_OPTION_VALUE = "__opencode_custom_provider__"
@@ -59,20 +55,19 @@ export function providerOptions(list: { id: string; name: string }[]): ProviderO
         value: provider.id,
         providerID: provider.id,
         description: {
-          opencode: "(Recommended)",
-          anthropic: "(API key)",
-          openai: "(ChatGPT Plus/Pro or API key)",
-          "opencode-go": "Low cost subscription for everyone",
+          llamacpp: "http://127.0.0.1:8080/v1",
+          lmstudio: "http://127.0.0.1:1234/v1",
+          ollama: "http://127.0.0.1:11434/v1",
         }[provider.id],
-        category: provider.id in PROVIDER_PRIORITY ? "Popular" : "Providers",
+        category: provider.id in PROVIDER_PRIORITY ? "Self-Hosted" : "Custom",
       })),
     ),
     {
       type: "custom",
-      title: "Other",
+      title: "OpenAI-Compatible",
       value: CUSTOM_PROVIDER_OPTION_VALUE,
-      description: "Custom provider",
-      category: "Providers",
+      description: "Adicionar API auto-hospedada (vLLM, LocalAI, etc.)",
+      category: "Self-Hosted",
     },
   ]
 }
@@ -83,6 +78,22 @@ export function normalizeCustomProviderID(value: string) {
   return providerID
 }
 
+export function deriveCustomProviderID(name: string, existingIDs?: Iterable<string>) {
+  const slug = name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+  const base = CUSTOM_PROVIDER_ID.test(slug) ? slug : "openai-compatible"
+  const taken = new Set(existingIDs ?? [])
+  if (!taken.has(base)) return base
+  let index = 2
+  while (taken.has(`${base}-${index}`)) index++
+  return `${base}-${index}`
+}
+
 export function createDialogProviderOptions() {
   const sync = useSync()
   const dialog = useDialog()
@@ -91,26 +102,109 @@ export function createDialogProviderOptions() {
   const { theme } = useTheme()
   const onboarded = useConnected()
 
-  async function promptCustomProviderID(): Promise<string | undefined> {
-    const value = await DialogPrompt.show(dialog, "Other", {
-      placeholder: "Provider id",
+  async function promptProviderName(): Promise<string | undefined> {
+    const value = await DialogPrompt.show(dialog, "OpenAI-Compatible — Nome", {
+      placeholder: "Ex.: Meu vLLM, LocalAI, SGLang",
       description: () => (
-        <text fg={theme.textMuted}>
-          This only stores a credential. Configure the provider in localcoder.json to use it.
-        </text>
+        <text fg={theme.textMuted}>Informe um nome para identificar este provedor auto-hospedado.</text>
       ),
     })
     if (value === null) return
-
-    const providerID = normalizeCustomProviderID(value)
-    if (providerID) return providerID
+    const trimmed = value.trim()
+    if (trimmed) return trimmed
 
     toast.show({
       variant: "error",
-      message:
-        "Provider ids must start with a lowercase letter or number and only use lowercase letters, numbers, hyphens, and underscores",
+      message: "O nome do provedor é obrigatório.",
     })
-    return promptCustomProviderID()
+    return promptProviderName()
+  }
+
+  async function promptBaseURL(): Promise<string | undefined> {
+    const value = await DialogPrompt.show(dialog, "OpenAI-Compatible — Base URL", {
+      placeholder: "http://127.0.0.1:8000/v1",
+      description: () => (
+        <text fg={theme.textMuted}>URL base da API compatível com OpenAI (deve começar com http:// ou https://).</text>
+      ),
+    })
+    if (value === null) return
+    const trimmed = value.trim()
+    if (/^https?:\/\/\S+$/.test(trimmed)) return trimmed
+
+    toast.show({
+      variant: "error",
+      message: "Informe uma URL válida começando com http:// ou https://.",
+    })
+    return promptBaseURL()
+  }
+
+  async function setupCustomOpenAICompatible() {
+    const name = await promptProviderName()
+    if (!name) return
+
+    const baseURL = await promptBaseURL()
+    if (!baseURL) return
+
+    const modelInput = await DialogPrompt.show(dialog, "OpenAI-Compatible — Modelo (opcional)", {
+      placeholder: "Opcional (Enter para detectar via /v1/models)",
+      description: () => (
+        <text fg={theme.textMuted}>
+          Deixe vazio para detectar automaticamente os modelos ativos do servidor.
+        </text>
+      ),
+    })
+    if (modelInput === null) return
+
+    const apiKeyInput = await DialogPrompt.show(dialog, "OpenAI-Compatible — API Key (opcional)", {
+      placeholder: "Opcional (Enter para pular)",
+      description: () => (
+        <text fg={theme.textMuted}>Preencha apenas se o seu servidor exigir autenticação Bearer.</text>
+      ),
+    })
+    if (apiKeyInput === null) return
+
+    const existingIDs = sync.data.provider_next.all.map((p) => p.id)
+    const providerID = deriveCustomProviderID(name, existingIDs)
+    const modelID = modelInput.trim()
+    const apiKey = apiKeyInput.trim()
+
+    if (apiKey) {
+      await sdk.client.auth.set({
+        providerID,
+        auth: {
+          type: "api",
+          key: apiKey,
+        },
+      })
+    }
+
+    await sdk.client.global.config.update({
+      config: {
+        provider: {
+          [providerID]: {
+            npm: "@ai-sdk/openai-compatible",
+            name,
+            options: { baseURL },
+            ...(modelID ? { models: { [modelID]: { name: modelID } } } : {}),
+          },
+        },
+      },
+    })
+
+    await sdk.client.instance.dispose()
+    await sync.bootstrap()
+
+    const loaded = sync.data.provider.find((p) => p.id === providerID)
+    if (loaded && Object.keys(loaded.models).length > 0) {
+      dialog.replace(() => <DialogModel providerID={providerID} />)
+      return
+    }
+
+    toast.show({
+      variant: "info",
+      message: `Provedor "${name}" salvo. Inicie o servidor em ${baseURL} para listar modelos.`,
+    })
+    dialog.clear()
   }
 
   const options = createMemo(() => {
@@ -124,9 +218,7 @@ export function createDialogProviderOptions() {
             description: provider.description,
             category: provider.category,
             async onSelect() {
-              const providerID = await promptCustomProviderID()
-              if (!providerID) return
-              return dialog.replace(() => <ApiMethod providerID={providerID} title="API key" custom />)
+              await setupCustomOpenAICompatible()
             },
           }
         }

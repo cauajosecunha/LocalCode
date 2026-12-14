@@ -32,6 +32,27 @@ function mapProviderAuthError<A, R>(self: Effect.Effect<A, ProviderAuth.Error, R
   )
 }
 
+const SELF_HOSTED_DEFAULTS: Record<string, { id: string; name: string; npm: string; api: string }> = {
+  llamacpp: {
+    id: "llamacpp",
+    name: "Llama.cpp (Local)",
+    npm: "@ai-sdk/openai-compatible",
+    api: "http://127.0.0.1:8080/v1",
+  },
+  lmstudio: {
+    id: "lmstudio",
+    name: "LM Studio (Local)",
+    npm: "@ai-sdk/openai-compatible",
+    api: "http://127.0.0.1:1234/v1",
+  },
+  ollama: {
+    id: "ollama",
+    name: "Ollama (Local)",
+    npm: "@ai-sdk/openai-compatible",
+    api: "http://127.0.0.1:11434/v1",
+  },
+}
+
 export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider", (handlers) =>
   Effect.gen(function* () {
     const cfg = yield* Config.Service
@@ -44,9 +65,39 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       const all = yield* ModelsDev.Service.use((s) => s.get())
       const disabled = new Set(config.disabled_providers ?? [])
       const enabled = config.enabled_providers ? new Set(config.enabled_providers) : undefined
+      const configured = config.provider ?? {}
+      const allowed = (id: string) => {
+        if (enabled && !enabled.has(id)) return false
+        if (disabled.has(id)) return false
+        return id in SELF_HOSTED_DEFAULTS || id in configured || (enabled !== undefined && enabled.has(id))
+      }
       const filtered: Record<string, (typeof all)[string]> = {}
       for (const [key, value] of Object.entries(all)) {
-        if ((!enabled || enabled.has(key)) && !disabled.has(key)) filtered[key] = value
+        if (!allowed(key)) continue
+        const preset = SELF_HOSTED_DEFAULTS[key]
+        filtered[key] = preset ? { ...value, name: configured[key]?.name ?? preset.name } : value
+      }
+      for (const [key, preset] of Object.entries(SELF_HOSTED_DEFAULTS)) {
+        if (key in filtered || !allowed(key)) continue
+        filtered[key] = {
+          id: preset.id,
+          name: configured[key]?.name ?? preset.name,
+          env: [],
+          npm: preset.npm,
+          api: preset.api,
+          models: {},
+        }
+      }
+      for (const [key, entry] of Object.entries(configured)) {
+        if (key in filtered || !allowed(key)) continue
+        filtered[key] = {
+          id: key,
+          name: entry.name ?? key,
+          env: entry.env ?? [],
+          npm: entry.npm ?? "@ai-sdk/openai-compatible",
+          api: typeof entry.options?.baseURL === "string" ? entry.options.baseURL : (entry.api ?? ""),
+          models: {},
+        }
       }
       const connected = yield* provider.list()
       const credentials = yield* authStore.all().pipe(Effect.orDie)

@@ -77,4 +77,35 @@ describe("validateCustomProvider", () => {
       value: undefined,
     })
   })
+
+  test("allows empty model rows for dynamic /v1/models discovery", () => {
+    const result = validateCustomProvider({
+      form: {
+        providerID: "meu-vllm",
+        name: "Meu vLLM",
+        baseURL: "http://127.0.0.1:8000/v1",
+        apiKey: "",
+        models: [{ row: "m0", id: "", name: "", err: {} }],
+        headers: [{ row: "h0", key: "", value: "", err: {} }],
+        err: {},
+      },
+      t,
+      disabledProviders: [],
+      existingProviderIDs: new Set(),
+    })
+
+    expect(result.result).toEqual({
+      providerID: "meu-vllm",
+      name: "Meu vLLM",
+      key: undefined,
+      config: {
+        npm: "@ai-sdk/openai-compatible",
+        name: "Meu vLLM",
+        options: {
+          baseURL: "http://127.0.0.1:8000/v1",
+        },
+        models: {},
+      },
+    })
+  })
 })

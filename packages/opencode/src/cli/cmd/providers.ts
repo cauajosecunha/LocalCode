@@ -362,26 +362,47 @@ export const ProvidersLoginCommand = effectCmd({
     const enabled = config.enabled_providers ? new Set(config.enabled_providers) : undefined
 
     const allProviders = yield* modelsDev.get()
-    const providers: Record<string, (typeof allProviders)[string]> = {}
+    const configured = config.provider ?? {}
+    const selfHosted = {
+      llamacpp: { id: "llamacpp", name: "Llama.cpp (Local)" },
+      lmstudio: { id: "lmstudio", name: "LM Studio (Local)" },
+      ollama: { id: "ollama", name: "Ollama (Local)" },
+    } as const
+    const providers: Record<string, { id: string; name: string }> = {}
+    const isAllowed = (id: string) =>
+      (!enabled || enabled.has(id)) &&
+      !disabled.has(id) &&
+      (id in selfHosted || id in configured || (enabled !== undefined && enabled.has(id)))
+
     for (const [key, value] of Object.entries(allProviders)) {
-      if ((enabled ? enabled.has(key) : true) && !disabled.has(key)) providers[key] = value
+      if (!isAllowed(key)) continue
+      const preset = selfHosted[key as keyof typeof selfHosted]
+      providers[key] = {
+        id: key,
+        name: configured[key]?.name ?? preset?.name ?? value.name ?? key,
+      }
+    }
+    for (const [key, preset] of Object.entries(selfHosted)) {
+      if (key in providers || !isAllowed(key)) continue
+      providers[key] = { id: preset.id, name: configured[key]?.name ?? preset.name }
+    }
+    for (const [key, entry] of Object.entries(configured)) {
+      if (key in providers || !isAllowed(key)) continue
+      providers[key] = { id: key, name: entry.name ?? key }
     }
     const hooks = yield* pluginSvc.list()
 
     const priority: Record<string, number> = {
-      openai: 1,
-      "github-copilot": 2,
-      google: 3,
-      anthropic: 4,
-      openrouter: 5,
-      vercel: 6,
+      llamacpp: 0,
+      lmstudio: 1,
+      ollama: 2,
     }
     const pluginProviders = resolvePluginProviders({
       hooks,
       existingProviders: providers,
       disabled,
       enabled,
-      providerNames: Object.fromEntries(Object.entries(config.provider ?? {}).map(([id, p]) => [id, p.name])),
+      providerNames: Object.fromEntries(Object.entries(configured).map(([id, p]) => [id, p.name])),
     })
     const options = [
       ...pipe(
@@ -395,7 +416,9 @@ export const ProvidersLoginCommand = effectCmd({
           label: x.name,
           value: x.id,
           hint: {
-            openai: "ChatGPT Plus/Pro or API key",
+            llamacpp: "http://127.0.0.1:8080/v1",
+            lmstudio: "http://127.0.0.1:1234/v1",
+            ollama: "http://127.0.0.1:11434/v1",
           }[x.id],
         })),
       ),
@@ -421,7 +444,7 @@ export const ProvidersLoginCommand = effectCmd({
         yield* Prompt.autocomplete({
           message: "Select provider",
           maxItems: 8,
-          options: [...options, { value: "other", label: "Other" }],
+          options: [...options, { value: "other", label: "OpenAI-Compatible (Custom)" }],
         }),
       )
     }

@@ -375,7 +375,7 @@ describe("provider HttpApi", () => {
       expect(hasNonZeroModelCost(providerBody, "all", "google")).toBe(true)
       expect(hasNonZeroModelCost(configBody, "providers", "google")).toBe(true)
     }),
-    { ...projectOptions, init: writeFunctionOptionsPlugin },
+    { config: { ...projectOptions.config, enabled_providers: ["google"] }, init: writeFunctionOptionsPlugin },
   )
 
   it.instance(
@@ -396,6 +396,47 @@ describe("provider HttpApi", () => {
       expect(hasProviderMutationMarker(configBody, "providers", "google")).toBe(false)
       expect(hasNonZeroModelCost(providerBody, "all", "google")).toBe(true)
     }),
-    { ...projectOptions, init: writeProviderModelsMutationPlugin },
+    { config: { ...projectOptions.config, enabled_providers: ["google"] }, init: writeProviderModelsMutationPlugin },
+  )
+
+  it.instance(
+    "filters provider list to self-hosted and configured providers only",
+    Effect.gen(function* () {
+      const directory = (yield* TestInstance).directory
+      yield* setEnvScoped(
+        "LOCALCODER_AUTH_CONTENT",
+        JSON.stringify({
+          openai: { type: "api", key: "sk-cloud-ignored" },
+        }),
+      )
+      const providerResponse = yield* request("/provider", {
+        headers: { "x-opencode-directory": directory },
+      })
+
+      expect(providerResponse.status).toBe(200)
+      const body = (yield* providerResponse.json) as {
+        all: Array<{ id: string; name: string }>
+        connected: string[]
+      }
+      const ids = body.all.map((item) => item.id).sort()
+      expect(ids).toEqual(["llamacpp", "lmstudio", "my-custom-vllm", "ollama"])
+      expect(body.all.find((item) => item.id === "lmstudio")?.name).toBe("LM Studio (Local)")
+      expect(body.connected).not.toContain("openai")
+      expect(ids).not.toContain("opencode")
+      expect(ids).not.toContain("opencode-go")
+      expect(ids).not.toContain("anthropic")
+    }),
+    {
+      config: {
+        ...projectOptions.config,
+        provider: {
+          "my-custom-vllm": {
+            name: "My Custom vLLM",
+            npm: "@ai-sdk/openai-compatible",
+            options: { baseURL: "http://127.0.0.1:19999/v1" },
+          },
+        },
+      },
+    },
   )
 })

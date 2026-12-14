@@ -103,7 +103,16 @@ const alphaProviderConfig = {
   },
 }
 
-it.instance("provider loaded from env variable", () =>
+it.instance("cloud env variable is ignored unless provider is declared in config", () =>
+  Effect.gen(function* () {
+    yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
+    const providers = yield* list
+    expect(providers[ProviderV2.ID.anthropic]).toBeUndefined()
+  }),
+)
+
+it.instance(
+  "provider loaded from env variable when declared in enabled_providers",
   Effect.gen(function* () {
     yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
     const providers = yield* list
@@ -113,6 +122,7 @@ it.instance("provider loaded from env variable", () =>
     expect(providers[ProviderV2.ID.anthropic].source).toBe("env")
     expect(providers[ProviderV2.ID.anthropic].options.headers["anthropic-beta"]).toBeDefined()
   }),
+  { config: { enabled_providers: ["anthropic"] } },
 )
 
 it.instance(
@@ -295,7 +305,8 @@ it.instance(
   { config: { provider: { anthropic: { options: { timeout: 60000, headerTimeout: 10000, chunkTimeout: 15000 } } } } },
 )
 
-it.instance("getModel returns model for valid provider/model", () =>
+it.instance(
+  "getModel returns model for valid provider/model",
   Effect.gen(function* () {
     yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
     const provider = yield* Provider.Service
@@ -306,6 +317,7 @@ it.instance("getModel returns model for valid provider/model", () =>
     const language = yield* provider.getLanguage(model)
     expect(language).toBeDefined()
   }),
+  { config: { enabled_providers: ["anthropic"] } },
 )
 
 it.instance("getModel throws ModelNotFoundError for invalid model", () =>
@@ -457,7 +469,8 @@ it.instance(
   { config: { provider: { anthropic: { options: { apiKey: "test-api-key" }, whitelist: ["nonexistent-model"] } } } },
 )
 
-it.instance("closest finds model by partial match", () =>
+it.instance(
+  "closest finds model by partial match",
   Effect.gen(function* () {
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
     const result = yield* Provider.use.closest(ProviderV2.ID.anthropic, ["sonnet-4"])
@@ -465,6 +478,7 @@ it.instance("closest finds model by partial match", () =>
     expect(String(result?.providerID)).toBe("anthropic")
     expect(String(result?.modelID)).toContain("sonnet-4")
   }),
+  { config: { enabled_providers: ["anthropic"] } },
 )
 
 it.instance("closest returns undefined for nonexistent provider", () =>
@@ -698,22 +712,26 @@ it.instance(
   },
 )
 
-it.instance("getSmallModel returns appropriate small model", () =>
+it.instance(
+  "getSmallModel returns appropriate small model",
   Effect.gen(function* () {
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
     const model = yield* Provider.use.getSmallModel(ProviderV2.ID.anthropic)
     expect(model).toBeDefined()
     expect(model?.id).toContain("haiku")
   }),
+  { config: { enabled_providers: ["anthropic"] } },
 )
 
-it.instance("getSmallModel prefers Gemini for Google Vertex", () =>
+it.instance(
+  "getSmallModel prefers Gemini for Google Vertex",
   Effect.gen(function* () {
     yield* set("GOOGLE_VERTEX_PROJECT", "test-project")
     const model = yield* Provider.use.getSmallModel(ProviderV2.ID.googleVertex)
     expect(model).toBeDefined()
     expect(model?.id).toContain("gemini")
   }),
+  { config: { enabled_providers: ["google-vertex"] } },
 )
 
 it.instance(
@@ -812,7 +830,7 @@ it.instance(
     expect(String(model?.providerID)).toBe("anthropic")
     expect(String(model?.id)).toBe("claude-sonnet-4-6")
   }),
-  { config: { small_model: "anthropic/claude-sonnet-4-6" } },
+  { config: { enabled_providers: ["anthropic"], small_model: "anthropic/claude-sonnet-4-6" } },
 )
 
 it.instance(
@@ -1128,7 +1146,8 @@ it.instance(
   },
 )
 
-it.instance("getModel returns consistent results", () =>
+it.instance(
+  "getModel returns consistent results",
   Effect.gen(function* () {
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
     const model1 = yield* Provider.use.getModel(ProviderV2.ID.anthropic, ModelV2.ID.make("claude-sonnet-4-6"))
@@ -1137,6 +1156,7 @@ it.instance("getModel returns consistent results", () =>
     expect(model1.id).toEqual(model2.id)
     expect(model1).toEqual(model2)
   }),
+  { config: { enabled_providers: ["anthropic"] } },
 )
 
 it.instance(
@@ -1201,13 +1221,15 @@ it.instance("getProvider returns undefined for nonexistent provider", () =>
   }),
 )
 
-it.instance("getProvider returns provider info", () =>
+it.instance(
+  "getProvider returns provider info",
   Effect.gen(function* () {
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
     const provider = yield* Provider.use.getProvider(ProviderV2.ID.anthropic)
     expect(provider).toBeDefined()
     expect(String(provider?.id)).toBe("anthropic")
   }),
+  { config: { enabled_providers: ["anthropic"] } },
 )
 
 it.instance("closest returns undefined when no partial match found", () =>
@@ -1218,7 +1240,8 @@ it.instance("closest returns undefined when no partial match found", () =>
   }),
 )
 
-it.instance("closest checks multiple query terms in order", () =>
+it.instance(
+  "closest checks multiple query terms in order",
   Effect.gen(function* () {
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
     // First term won't match, second will
@@ -1226,6 +1249,7 @@ it.instance("closest checks multiple query terms in order", () =>
     expect(result).toBeDefined()
     expect(result?.modelID).toContain("haiku")
   }),
+  { config: { enabled_providers: ["anthropic"] } },
 )
 
 it.instance(
@@ -1595,7 +1619,8 @@ test("public provider info omits invalid models", () => {
   expect(result.models.invalid).toBeUndefined()
 })
 
-it.instance("model variants are generated for reasoning models", () =>
+it.instance(
+  "model variants are generated for reasoning models",
   Effect.gen(function* () {
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
     const providers = yield* list
@@ -1605,6 +1630,7 @@ it.instance("model variants are generated for reasoning models", () =>
     expect(model.variants).toBeDefined()
     expect(Object.keys(model.variants!).length).toBeGreaterThan(0)
   }),
+  { config: { enabled_providers: ["anthropic"] } },
 )
 
 it.instance(
@@ -1855,7 +1881,8 @@ it.instance(
   },
 )
 
-it.instance("Google Vertex: uses REP endpoint for Claude continental multi-regions", () =>
+it.instance(
+  "Google Vertex: uses REP endpoint for Claude continental multi-regions",
   Effect.gen(function* () {
     yield* set("GOOGLE_CLOUD_PROJECT", "test-project")
     yield* set("VERTEX_LOCATION", "eu")
@@ -1869,9 +1896,11 @@ it.instance("Google Vertex: uses REP endpoint for Claude continental multi-regio
       "https://aiplatform.eu.rep.googleapis.com/v1/projects/test-project/locations/eu/publishers/anthropic/models",
     )
   }),
+  { config: { enabled_providers: ["google-vertex"] } },
 )
 
-it.instance("Google Vertex Anthropic: uses REP endpoint for continental multi-regions", () =>
+it.instance(
+  "Google Vertex Anthropic: uses REP endpoint for continental multi-regions",
   Effect.gen(function* () {
     yield* set("GOOGLE_CLOUD_PROJECT", "test-project")
     yield* set("VERTEX_LOCATION", "us")
@@ -1885,9 +1914,11 @@ it.instance("Google Vertex Anthropic: uses REP endpoint for continental multi-re
       "https://aiplatform.us.rep.googleapis.com/v1/projects/test-project/locations/us/publishers/anthropic/models",
     )
   }),
+  { config: { enabled_providers: ["google-vertex-anthropic"] } },
 )
 
-it.instance("Google Vertex: keeps regional Claude endpoints unchanged", () =>
+it.instance(
+  "Google Vertex: keeps regional Claude endpoints unchanged",
   Effect.gen(function* () {
     yield* set("GOOGLE_CLOUD_PROJECT", "test-project")
     yield* set("VERTEX_LOCATION", "europe-west1")
@@ -1901,9 +1932,11 @@ it.instance("Google Vertex: keeps regional Claude endpoints unchanged", () =>
       "https://europe-west1-aiplatform.googleapis.com/v1/projects/test-project/locations/europe-west1/publishers/anthropic/models",
     )
   }),
+  { config: { enabled_providers: ["google-vertex"] } },
 )
 
-it.instance("Google Vertex: uses REP endpoint for Gemini continental multi-regions", () =>
+it.instance(
+  "Google Vertex: uses REP endpoint for Gemini continental multi-regions",
   Effect.gen(function* () {
     yield* set("GOOGLE_CLOUD_PROJECT", "test-project")
     yield* set("VERTEX_LOCATION", "eu")
@@ -1914,9 +1947,11 @@ it.instance("Google Vertex: uses REP endpoint for Gemini continental multi-regio
       "https://aiplatform.eu.rep.googleapis.com/v1beta1/projects/test-project/locations/eu/publishers/google",
     )
   }),
+  { config: { enabled_providers: ["google-vertex"] } },
 )
 
-it.instance("Google Vertex: keeps regional Gemini endpoints unchanged", () =>
+it.instance(
+  "Google Vertex: keeps regional Gemini endpoints unchanged",
   Effect.gen(function* () {
     yield* set("GOOGLE_CLOUD_PROJECT", "test-project")
     yield* set("VERTEX_LOCATION", "europe-west1")
@@ -1927,9 +1962,11 @@ it.instance("Google Vertex: keeps regional Gemini endpoints unchanged", () =>
       "https://europe-west1-aiplatform.googleapis.com/v1beta1/projects/test-project/locations/europe-west1/publishers/google",
     )
   }),
+  { config: { enabled_providers: ["google-vertex"] } },
 )
 
-it.instance("cloudflare-ai-gateway loads with env variables", () =>
+it.instance(
+  "cloudflare-ai-gateway loads with env variables",
   Effect.gen(function* () {
     yield* set("CLOUDFLARE_ACCOUNT_ID", "test-account")
     yield* set("CLOUDFLARE_GATEWAY_ID", "test-gateway")
@@ -1937,6 +1974,7 @@ it.instance("cloudflare-ai-gateway loads with env variables", () =>
     const providers = yield* list
     expect(providers[ProviderV2.ID.make("cloudflare-ai-gateway")]).toBeDefined()
   }),
+  { config: { enabled_providers: ["cloudflare-ai-gateway"] } },
 )
 
 it.instance(
@@ -2056,4 +2094,50 @@ it.instance(
     expect(providers[ProviderV2.ID.anthropic]).toBeDefined()
     expect(providers[ProviderV2.ID.openai]).toBeUndefined()
   }),
+)
+
+it.effect("discovers models dynamically for openai-compatible provider with empty models", () =>
+  Effect.gen(function* () {
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          port: 0,
+          hostname: "127.0.0.1",
+          fetch(req) {
+            const url = new URL(req.url)
+            if (url.pathname === "/v1/models") {
+              return Response.json({
+                data: [{ id: "qwen3-coder-next" }, { id: "gemma-3-27b" }],
+              })
+            }
+            return new Response("Not Found", { status: 404 })
+          },
+        }),
+      ),
+      (srv) => Effect.sync(() => srv.stop(true)),
+    )
+
+    const dir = yield* tmpdirScoped()
+    yield* Effect.promise(() =>
+      Bun.write(
+        path.join(dir, "localcoder.json"),
+        JSON.stringify({
+          provider: {
+            "my-local-api": {
+              name: "My Local API",
+              npm: "@ai-sdk/openai-compatible",
+              options: { baseURL: `http://127.0.0.1:${server.port}/v1` },
+            },
+          },
+        }),
+      ),
+    )
+
+    const providers = yield* Provider.Service.use((svc) => svc.list()).pipe(provideInstanceEffect(dir))
+    const custom = providers[ProviderV2.ID.make("my-local-api")]
+    expect(custom).toBeDefined()
+    expect(custom.name).toBe("My Local API")
+    expect(custom.models["qwen3-coder-next"]).toBeDefined()
+    expect(custom.models["gemma-3-27b"]).toBeDefined()
+  }).pipe(provideMultiInstance),
 )
