@@ -392,25 +392,10 @@ export const McpLogoutCommand = effectCmd({
 })
 
 async function resolveConfigPath(baseDir: string, global = false) {
-  // Check for existing config files (prefer .jsonc over .json, check .localcoder/ and .opencode/ subdirectory too)
-  const candidates = [
-    path.join(baseDir, "localcoder.jsonc"),
-    path.join(baseDir, "localcoder.json"),
-    path.join(baseDir, "opencode.jsonc"),
-    path.join(baseDir, "opencode.json"),
-  ]
+  const candidates = [path.join(baseDir, "localcoder.json")]
 
   if (!global) {
-    candidates.push(
-      path.join(baseDir, ".localcoder", "localcoder.jsonc"),
-      path.join(baseDir, ".localcoder", "localcoder.json"),
-      path.join(baseDir, ".localcoder", "opencode.jsonc"),
-      path.join(baseDir, ".localcoder", "opencode.json"),
-      path.join(baseDir, ".opencode", "localcoder.jsonc"),
-      path.join(baseDir, ".opencode", "localcoder.json"),
-      path.join(baseDir, ".opencode", "opencode.jsonc"),
-      path.join(baseDir, ".opencode", "opencode.json"),
-    )
+    candidates.push(path.join(baseDir, ".localcoder", "localcoder.json"))
   }
 
   for (const candidate of candidates) {
@@ -419,7 +404,7 @@ async function resolveConfigPath(baseDir: string, global = false) {
     }
   }
 
-  // Default to localcoder.jsonc if none exist
+  // Default to localcoder.json if none exist
   return candidates[0]
 }
 

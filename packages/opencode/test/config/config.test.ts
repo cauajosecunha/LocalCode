@@ -144,13 +144,13 @@ afterEach(async () => {
 })
 
 const writeManagedSettingsEffect = (settings: object, filename?: string) =>
-  FSUtil.use.writeWithDirs(path.join(managedConfigDir, filename ?? "opencode.json"), JSON.stringify(settings))
+  FSUtil.use.writeWithDirs(path.join(managedConfigDir, filename ?? "localcoder.json"), JSON.stringify(settings))
 
-async function writeConfig(dir: string, config: object, name = "opencode.json") {
+async function writeConfig(dir: string, config: object, name = "localcoder.json") {
   await Filesystem.write(path.join(dir, name), JSON.stringify(config))
 }
 
-const writeConfigEffect = (dir: string, config: object, name = "opencode.json") =>
+const writeConfigEffect = (dir: string, config: object, name = "localcoder.json") =>
   FSUtil.use.writeWithDirs(path.join(dir, name), JSON.stringify(config))
 
 const withInstanceDir = <A, E, R>(dir: string, effect: Effect.Effect<A, E, R>) =>
@@ -305,13 +305,14 @@ it.instance("falls back to generic username when system user info is unavailable
   }),
 )
 
-it.effect("creates global jsonc config with schema when no global configs exist", () =>
+it.effect("creates global localcoder.json config with schema when no global configs exist", () =>
   withGlobalConfig({}, ({ dir }) =>
     Effect.gen(function* () {
       yield* Config.use.get().pipe(provideInstanceEffect(dir))
 
-      const content = yield* FSUtil.use.readFileString(path.join(dir, "localcoder.jsonc"))
+      const content = yield* FSUtil.use.readFileString(path.join(dir, "localcoder.json"))
       expect(content).toContain('"$schema": "https://opencode.ai/config.json"')
+      expect(yield* FSUtil.use.existsSafe(path.join(dir, "localcoder.jsonc"))).toBe(false)
     }).pipe(Effect.provide(testInstanceStoreLayer), Effect.provide(LayerNode.compile(CrossSpawnSpawner.node))),
   ),
 )
@@ -326,7 +327,7 @@ it.effect("does not create global config when LOCALCODER_CONFIG_DIR is set", () 
         Effect.gen(function* () {
           yield* Config.use.get().pipe(provideInstanceEffect(dir))
 
-          expect(yield* FSUtil.use.existsSafe(path.join(dir, "opencode.jsonc"))).toBe(false)
+          expect(yield* FSUtil.use.existsSafe(path.join(dir, "localcoder.json"))).toBe(false)
         }).pipe(Effect.provide(testInstanceStoreLayer), Effect.provide(LayerNode.compile(CrossSpawnSpawner.node))),
       ),
     )
@@ -368,28 +369,26 @@ it.instance("updates config and preserves empty shell sentinel", () =>
   }),
 )
 
-it.effect("updates global config and omits empty shell key in json", () =>
+it.effect("updates global config and omits empty shell key in localcoder.json", () =>
   withGlobalConfig({ config: { shell: "bash" } }, ({ dir }) =>
     Effect.gen(function* () {
       yield* Config.use.updateGlobal({ shell: "" })
 
-      const writtenConfig = yield* FSUtil.use.readJson(path.join(dir, "opencode.json"))
+      const writtenConfig = yield* FSUtil.use.readJson(path.join(dir, "localcoder.json"))
       expect(writtenConfig).not.toHaveProperty("shell")
     }),
   ),
 )
 
-it.effect("updates global config and omits empty shell key in jsonc", () =>
-  withGlobalConfig({ config: { shell: "bash", model: "test/model" }, name: "opencode.jsonc" }, ({ dir }) =>
+it.effect("ignores global localcoder.jsonc and opencode.json files and uses localcoder.json only", () =>
+  withGlobalConfig({ config: { model: "json/model" } }, ({ dir }) =>
     Effect.gen(function* () {
-      yield* Config.use.updateGlobal({ shell: "" })
+      yield* writeConfigEffect(dir, { model: "ignored/jsonc" }, "localcoder.jsonc")
+      yield* writeConfigEffect(dir, { model: "ignored/opencode" }, "opencode.json")
+      yield* Config.use.invalidate()
 
-      const file = path.join(dir, "opencode.jsonc")
-      const writtenConfig = yield* FSUtil.use.readFileString(file)
-      const parsed = ConfigParse.schema(ConfigV1.Info, ConfigParse.jsonc(writtenConfig, file), file)
-      expect(writtenConfig).not.toContain('"shell"')
-      expect(parsed.shell).toBeUndefined()
-      expect(parsed.model).toBe("test/model")
+      const config = yield* Config.use.getGlobal()
+      expect(config.model).toBe("json/model")
     }),
   ),
 )
@@ -420,7 +419,7 @@ it.effect("logs global update diagnostics once without exposing values", () =>
           [
             "configuration compatibility diagnostic",
             expect.objectContaining({
-              source: path.join(dir, "opencode.json"),
+              source: path.join(dir, "localcoder.json"),
               kind: "unsupported",
               path: ["providers"],
             }),
@@ -431,7 +430,7 @@ it.effect("logs global update diagnostics once without exposing values", () =>
 )
 
 const updateFixtures = path.join(import.meta.dir, "fixtures/v2-compat")
-const globalInputs = [...new Bun.Glob("update-global/*-input.{json,jsonc}").scanSync({ cwd: updateFixtures })].sort()
+const globalInputs = [...new Bun.Glob("update-global/*-input.json").scanSync({ cwd: updateFixtures })].sort()
 const projectInputs = [...new Bun.Glob("update-project/*-input.json").scanSync({ cwd: updateFixtures })].sort()
 if (!globalInputs.length || !projectInputs.length) throw new Error("Missing config update fixtures")
 
@@ -443,7 +442,7 @@ for (const input of globalInputs) {
     withGlobalConfig({}, ({ dir }) =>
       Effect.gen(function* () {
         const fs = yield* FSUtil.Service
-        const file = path.join(dir, `opencode${extension}`)
+        const file = path.join(dir, "localcoder.json")
         yield* fs.writeFileString(file, yield* fs.readFileString(path.join(updateFixtures, input)))
         const patch = ConfigParse.schema(ConfigV1.Info, yield* fs.readJson(`${prefix}-patch.json`), input)
         const updated = yield* Config.use.updateGlobal(patch)
@@ -480,7 +479,7 @@ for (const input of projectInputs) {
   )
 }
 
-for (const name of ["opencode.json", "opencode.jsonc"]) {
+for (const name of ["localcoder.json"]) {
   it.live(`rejects updating ${name} with native permissions without writing it`, () =>
     withGlobalConfig(
       { name, config: { permissions: [{ action: "read", resource: "secret-resource", effect: "deny" }] } },
@@ -568,7 +567,7 @@ it.effect("rejects native project permissions even with inherited V1 rules", () 
       if (Exit.isFailure(exit))
         expect(Cause.squash(exit.cause)).toMatchObject({
           data: {
-            path: expect.stringContaining(path.join("project", "opencode.json")),
+            path: expect.stringContaining(path.join("project", "localcoder.json")),
             issues: [
               { path: ["permissions"], message: expect.stringContaining("Permissões V2 não são suportadas pelo LocalCoder") },
               { path: ["agents", "reviewer", "permissions"], message: expect.stringContaining("localcoder.json") },
@@ -631,43 +630,42 @@ it.instance("ignores legacy tui keys in opencode config", () =>
   }),
 )
 
-it.instance("loads JSONC config file", () =>
+it.instance("loads localcoder.json and ignores localcoder.jsonc and opencode.json*", () =>
   Effect.gen(function* () {
     const test = yield* TestInstance
+    yield* writeConfigEffect(test.directory, {
+      $schema: "https://opencode.ai/config.json",
+      model: "localcoder/model",
+      username: "localuser",
+    })
     yield* FSUtil.use.writeWithDirs(
-      path.join(test.directory, "opencode.jsonc"),
+      path.join(test.directory, "localcoder.jsonc"),
       `{
-        // This is a comment
+        // Should be ignored
         "$schema": "https://opencode.ai/config.json",
-        "model": "test/model",
-        "username": "testuser"
+        "model": "ignored/jsonc",
+        "username": "ignored-jsonc"
       }`,
     )
-    const config = yield* Config.use.get()
-    expect(config.model).toBe("test/model")
-    expect(config.username).toBe("testuser")
-  }),
-)
-
-it.instance("jsonc overrides json in the same directory", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
     yield* writeConfigEffect(
       test.directory,
       {
         $schema: "https://opencode.ai/config.json",
-        model: "base",
-        username: "base",
+        model: "ignored/opencode",
+      },
+      "opencode.json",
+    )
+    yield* writeConfigEffect(
+      test.directory,
+      {
+        $schema: "https://opencode.ai/config.json",
+        model: "ignored/opencode-jsonc",
       },
       "opencode.jsonc",
     )
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://opencode.ai/config.json",
-      model: "override",
-    })
     const config = yield* Config.use.get()
-    expect(config.model).toBe("base")
-    expect(config.username).toBe("base")
+    expect(config.model).toBe("localcoder/model")
+    expect(config.username).toBe("localuser")
   }),
 )
 
@@ -695,14 +693,14 @@ it.instance("preserves env variables when adding $schema to config", () =>
       const test = yield* TestInstance
       // Config without $schema - should trigger auto-add
       yield* FSUtil.use.writeWithDirs(
-        path.join(test.directory, "opencode.json"),
+        path.join(test.directory, "localcoder.json"),
         JSON.stringify({ username: "{env:PRESERVE_VAR}" }),
       )
       const config = yield* Config.use.get()
       expect(config.username).toBe("secret_value")
 
       // Read the file to verify the env variable was preserved
-      const content = yield* FSUtil.use.readFileString(path.join(test.directory, "opencode.json"))
+      const content = yield* FSUtil.use.readFileString(path.join(test.directory, "localcoder.json"))
       expect(content).toContain("{env:PRESERVE_VAR}")
       expect(content).not.toContain("secret_value")
       expect(content).toContain("$schema")
@@ -751,7 +749,7 @@ it.instance("validates config schema and throws on invalid values", () =>
 it.instance("throws error for invalid JSON", () =>
   Effect.gen(function* () {
     const test = yield* TestInstance
-    yield* FSUtil.use.writeWithDirs(path.join(test.directory, "opencode.json"), "{ invalid json }")
+    yield* FSUtil.use.writeWithDirs(path.join(test.directory, "localcoder.json"), "{ invalid json }")
     const exit = yield* Config.use.get().pipe(Effect.exit)
     expect(Exit.isFailure(exit)).toBe(true)
   }),
@@ -1341,13 +1339,13 @@ it.instance(
   { config: { autoupdate: true, disabled_providers: [] } },
 )
 
-it.instance("managed jsonc settings override managed json settings", () =>
+it.instance("managed localcoder.json overrides user settings and ignores jsonc", () =>
   Effect.gen(function* () {
     yield* writeManagedSettingsEffect({ model: "managed/json" })
-    yield* writeManagedSettingsEffect({ model: "managed/jsonc" }, "opencode.jsonc")
+    yield* writeManagedSettingsEffect({ model: "managed/jsonc" }, "localcoder.jsonc")
 
     const config = yield* Config.use.get()
-    expect(config.model).toBe("managed/jsonc")
+    expect(config.model).toBe("managed/json")
   }),
 )
 
@@ -1497,8 +1495,9 @@ it.instance("project config can override MCP server enabled status", () =>
       },
     })
     // Project config enables just jira.
+    yield* FSUtil.use.ensureDir(path.join(test.directory, ".localcoder"))
     yield* writeConfigEffect(
-      test.directory,
+      path.join(test.directory, ".localcoder"),
       {
         $schema: "https://opencode.ai/config.json",
         mcp: {
@@ -1509,7 +1508,7 @@ it.instance("project config can override MCP server enabled status", () =>
           },
         },
       },
-      "opencode.jsonc",
+      "localcoder.json",
     )
 
     const config = yield* Config.use.get()
@@ -1542,8 +1541,9 @@ it.instance("MCP config deep merges preserving base config properties", () =>
         },
       },
     })
+    yield* FSUtil.use.ensureDir(path.join(test.directory, ".localcoder"))
     yield* writeConfigEffect(
-      test.directory,
+      path.join(test.directory, ".localcoder"),
       {
         $schema: "https://opencode.ai/config.json",
         mcp: {
@@ -1554,7 +1554,7 @@ it.instance("MCP config deep merges preserving base config properties", () =>
           },
         },
       },
-      "opencode.jsonc",
+      "localcoder.json",
     )
 
     const config = yield* Config.use.get()
@@ -1595,7 +1595,7 @@ it.instance("local .localcoder config can override MCP from project config", () 
           },
         },
       },
-      "opencode.json",
+      "localcoder.json",
     )
 
     const config = yield* Config.use.get()

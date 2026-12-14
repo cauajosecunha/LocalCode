@@ -114,18 +114,11 @@ async function backupAndStripLegacy(file: string, source: string) {
 
 async function opencodeFiles(input: { directories: string[]; cwd: string }) {
   const files = [
-    ...ConfigPaths.fileInDirectory(Global.Path.config, "localcoder"),
-    ...ConfigPaths.fileInDirectory(Global.Path.config, "opencode"),
-    ...(await Filesystem.findUp(
-      ["localcoder.jsonc", "localcoder.json", "opencode.jsonc", "opencode.json"],
-      input.cwd,
-      undefined,
-      { rootFirst: true },
-    )),
+    path.join(Global.Path.config, "localcoder.json"),
+    ...(await Filesystem.findUp(["localcoder.json"], input.cwd, undefined, { rootFirst: true })),
   ]
   for (const dir of unique(input.directories)) {
-    files.push(...ConfigPaths.fileInDirectory(dir, "localcoder"))
-    files.push(...ConfigPaths.fileInDirectory(dir, "opencode"))
+    files.push(path.join(dir, "localcoder.json"))
   }
   if (Flag.LOCALCODER_CONFIG) files.push(Flag.LOCALCODER_CONFIG)
 

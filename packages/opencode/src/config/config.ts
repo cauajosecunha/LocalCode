@@ -2,15 +2,12 @@ import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { httpClient } from "@opencode-ai/core/effect/app-node-platform"
 import { serviceUse } from "@opencode-ai/core/effect/service-use"
 import path from "path"
-import { pathToFileURL } from "url"
 import os from "os"
 import { mergeDeep } from "remeda"
 import { Global } from "@opencode-ai/core/global"
-import fsNode from "fs/promises"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { Auth } from "../auth"
 import { Env } from "../env"
-import { applyEdits, modify } from "jsonc-parser"
 import { InstallationLocal, InstallationVersion } from "@opencode-ai/core/installation/version"
 import { existsSync } from "fs"
 import { isRecord } from "@/util/record"
@@ -134,31 +131,7 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Co
 export const use = serviceUse(Service)
 
 function globalConfigFile() {
-  const candidates = [
-    "localcoder.jsonc",
-    "localcoder.json",
-    "opencode.jsonc",
-    "opencode.json",
-    "config.json",
-  ].map((file) => path.join(Global.Path.config, file))
-  for (const file of candidates) {
-    if (existsSync(file)) return file
-  }
-  return candidates[0]
-}
-
-function patchJsonc(input: string, patch: unknown, path: string[] = []): string {
-  if (!isRecord(patch)) {
-    const edits = modify(input, path, patch, {
-      formattingOptions: {
-        insertSpaces: true,
-        tabSize: 2,
-      },
-    })
-    return applyEdits(input, edits)
-  }
-
-  return Object.entries(patch).reduce((result, [key, value]) => patchJsonc(result, value, [...path, key]), input)
+  return path.join(Global.Path.config, "localcoder.json")
 }
 
 function writable(info: Info) {
@@ -257,40 +230,17 @@ const layer = Layer.effect(
     })
 
     const loadGlobal = Effect.fnUntraced(function* (env?: Record<string, string>) {
-      let result: Info = {}
+      const file = globalConfigFile()
       // Seed the default global config with the schema for editor completion, but avoid writing when the user
       // explicitly routes config through env-provided paths or content.
       if (!Flag.LOCALCODER_CONFIG && !Flag.LOCALCODER_CONFIG_DIR && !Flag.LOCALCODER_CONFIG_CONTENT) {
-        const file = globalConfigFile()
         if (!existsSync(file)) {
           yield* fs
             .writeWithDirs(file, JSON.stringify({ $schema: "https://opencode.ai/config.json" }, null, 2))
             .pipe(Effect.catch(() => Effect.void))
         }
       }
-      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, "config.json"), env))
-      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, "opencode.json"), env))
-      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, "opencode.jsonc"), env))
-      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, "localcoder.json"), env))
-      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, "localcoder.jsonc"), env))
-
-      const legacy = path.join(Global.Path.config, "config")
-      if (existsSync(legacy)) {
-        yield* Effect.promise(() =>
-          import(pathToFileURL(legacy).href, { with: { type: "toml" } })
-            .then(async (mod) => {
-              const { provider, model, ...rest } = mod.default
-              if (provider && model) result.model = `${provider}/${model}`
-              result["$schema"] = "https://opencode.ai/config.json"
-              result = mergeConfig(result, rest)
-              await fsNode.writeFile(path.join(Global.Path.config, "config.json"), JSON.stringify(result, null, 2))
-              await fsNode.unlink(legacy)
-            })
-            .catch(() => {}),
-        )
-      }
-
-      return result
+      return yield* loadFile(file, env)
     })
 
     const [cachedGlobal, invalidateGlobal] = yield* Effect.cachedInvalidateWithTTL(
@@ -435,15 +385,13 @@ const layer = Layer.effect(
         const deps: Fiber.Fiber<void>[] = []
 
         for (const dir of directories) {
-          if (dir.endsWith(".localcoder") || dir.endsWith(".opencode") || dir === Flag.LOCALCODER_CONFIG_DIR) {
-            for (const file of ["opencode.json", "opencode.jsonc", "localcoder.json", "localcoder.jsonc"]) {
-              const source = path.join(dir, file)
-              yield* Effect.logDebug(`loading config from ${source}`)
-              yield* merge(source, yield* loadFile(source, authEnv))
-              result.agent ??= {}
-              result.mode ??= {}
-              result.plugin ??= []
-            }
+          if (dir.endsWith(".localcoder") || dir === Flag.LOCALCODER_CONFIG_DIR) {
+            const source = path.join(dir, "localcoder.json")
+            yield* Effect.logDebug(`loading config from ${source}`)
+            yield* merge(source, yield* loadFile(source, authEnv))
+            result.agent ??= {}
+            result.mode ??= {}
+            result.plugin ??= []
           }
 
           yield* ensureGitignore(dir).pipe(Effect.orDie)
@@ -490,10 +438,8 @@ const layer = Layer.effect(
 
         const managedDir = ConfigManaged.managedConfigDir()
         if (existsSync(managedDir)) {
-          for (const file of ["opencode.json", "opencode.jsonc", "localcoder.json", "localcoder.jsonc"]) {
-            const source = path.join(managedDir, file)
-            yield* merge(source, yield* loadFile(source), "global")
-          }
+          const source = path.join(managedDir, "localcoder.json")
+          yield* merge(source, yield* loadFile(source), "global")
         }
 
         // macOS managed preferences (.mobileconfig deployed via MDM) override everything
@@ -606,24 +552,16 @@ const layer = Layer.effect(
       const before = (yield* readConfigFile(file)) ?? "{}"
       const patch = writableGlobal(config)
 
-      let next: Info
-      let changed: boolean
-      if (!file.endsWith(".jsonc")) {
-        const existing = ConfigParse.jsonc(before, file)
-        ConfigParse.schema(ConfigV1.Info, ConfigV2Compat.lower(normalizeLoadedConfig(existing), file).value, file)
-        const merged = mergeDeep(isRecord(existing) ? existing : {}, patch)
-        const serialized = JSON.stringify(merged, null, 2)
-        next = yield* decodeConfig(merged, file)
-        changed = serialized !== before
-        if (changed) yield* fs.writeFileString(file, serialized).pipe(Effect.orDie)
-      } else {
-        const updated = patchJsonc(before, patch)
-        next = yield* decodeConfig(ConfigParse.jsonc(updated, file), file)
-        changed = updated !== before
-        if (changed) yield* fs.writeFileString(file, updated).pipe(Effect.orDie)
+      const existing = ConfigParse.jsonc(before, file)
+      ConfigParse.schema(ConfigV1.Info, ConfigV2Compat.lower(normalizeLoadedConfig(existing), file).value, file)
+      const merged = mergeDeep(isRecord(existing) ? existing : {}, patch)
+      const serialized = JSON.stringify(merged, null, 2)
+      const next = yield* decodeConfig(merged, file)
+      const changed = serialized !== before
+      if (changed) {
+        yield* fs.writeFileString(file, serialized).pipe(Effect.orDie)
+        yield* invalidate()
       }
-
-      if (changed) yield* invalidate()
       return { info: next, changed }
     })
 

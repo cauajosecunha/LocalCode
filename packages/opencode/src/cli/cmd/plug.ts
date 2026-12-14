@@ -60,12 +60,7 @@ const defaultPlugDeps: PlugDeps = {
   exists: (file) => Filesystem.exists(file),
   files: (dir, name) => {
     if (name === "localcoder" || name === "opencode") {
-      return [
-        path.join(dir, "localcoder.jsonc"),
-        path.join(dir, "localcoder.json"),
-        path.join(dir, "opencode.jsonc"),
-        path.join(dir, "opencode.json"),
-      ]
+      return [path.join(dir, "localcoder.json")]
     }
     return ConfigPaths.fileInDirectory(dir, name)
   },

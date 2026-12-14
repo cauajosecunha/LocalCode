@@ -15,7 +15,7 @@ export const files = Effect.fn("ConfigPaths.projectFiles")(function* (
   const afs = yield* FSUtil.Service
   const targets =
     name === "opencode" || name === "localcoder"
-      ? ["localcoder.jsonc", "localcoder.json", "opencode.jsonc", "opencode.json"]
+      ? ["localcoder.json"]
       : [`${name}.jsonc`, `${name}.json`]
   return (yield* afs.up({
     targets,
