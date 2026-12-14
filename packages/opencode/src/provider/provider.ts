@@ -1970,6 +1970,10 @@ const layer = Layer.effect(
               ? (entry.options.headers as Record<string, string>)
               : {}
 
+          const fallback = (): Record<string, Model> => ({
+            default: createLocalModel(providerID, "default", "default", baseURL, 49152),
+          })
+
           discoveryLoaders[providerID] = async (): Promise<Record<string, Model>> => {
             try {
               const headers: Record<string, string> = { ...customHeaders }
@@ -1977,17 +1981,17 @@ const layer = Layer.effect(
                 headers["Authorization"] = `Bearer ${apiKey}`
               }
               const res = await fetch(modelsURL, { headers, signal: AbortSignal.timeout(2000) })
-              if (!res.ok) return {}
+              if (!res.ok) return fallback()
               const data = (await res.json()) as { data?: Array<{ id?: string; meta?: { n_ctx?: number } }> }
-              if (!Array.isArray(data.data)) return {}
+              if (!Array.isArray(data.data)) return fallback()
               const result: Record<string, Model> = {}
               for (const item of data.data) {
                 if (typeof item.id !== "string" || item.id.length === 0) continue
                 result[item.id] = createLocalModel(providerID, item.id, item.id, baseURL, item.meta?.n_ctx ?? 49152)
               }
-              return result
+              return Object.keys(result).length > 0 ? result : fallback()
             } catch {
-              return {}
+              return fallback()
             }
           }
         }
@@ -2119,7 +2123,14 @@ const layer = Layer.effect(
         if (options["apiKey"] === undefined) {
           if (provider.key) {
             options["apiKey"] = provider.key
-          } else if (model.providerID === "ollama" || model.providerID === "lmstudio" || model.providerID === "llamacpp") {
+          } else if (
+            model.providerID === "ollama" ||
+            model.providerID === "lmstudio" ||
+            model.providerID === "llamacpp" ||
+            (model.api.npm.includes("@ai-sdk/openai-compatible") &&
+              provider.source === "config" &&
+              provider.env.length === 0)
+          ) {
             options["apiKey"] = "local"
           }
         }

@@ -2141,3 +2141,53 @@ it.effect("discovers models dynamically for openai-compatible provider with empt
     expect(custom.models["gemma-3-27b"]).toBeDefined()
   }).pipe(provideMultiInstance),
 )
+
+it.effect("keeps openai-compatible provider selectable with default model when /v1/models returns 503", () =>
+  Effect.gen(function* () {
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          port: 0,
+          hostname: "127.0.0.1",
+          fetch() {
+            return Response.json(
+              { error: { message: "Loading model", type: "unavailable_error", code: 503 } },
+              { status: 503 },
+            )
+          },
+        }),
+      ),
+      (srv) => Effect.sync(() => srv.stop(true)),
+    )
+
+    const dir = yield* tmpdirScoped()
+    yield* Effect.promise(() =>
+      Bun.write(
+        path.join(dir, "localcoder.json"),
+        JSON.stringify({
+          provider: {
+            teste: {
+              name: "Teste",
+              npm: "@ai-sdk/openai-compatible",
+              options: { baseURL: `http://127.0.0.1:${server.port}` },
+            },
+          },
+        }),
+      ),
+    )
+
+    const { providers, language } = yield* Effect.gen(function* () {
+      const svc = yield* Provider.Service
+      const list = yield* svc.list()
+      const custom = list[ProviderV2.ID.make("teste")]
+      const language = custom?.models["default"] ? yield* svc.getLanguage(custom.models["default"]) : undefined
+      return { providers: list, language }
+    }).pipe(provideInstanceEffect(dir))
+
+    const custom = providers[ProviderV2.ID.make("teste")]
+    expect(custom).toBeDefined()
+    expect(custom.name).toBe("Teste")
+    expect(custom.models["default"]).toBeDefined()
+    expect(language).toBeDefined()
+  }).pipe(provideMultiInstance),
+)
