@@ -738,9 +738,10 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
       },
       {
         name: "provider.connect",
-        title: "Conectar provedor",
+        title: "Gerenciar provedores",
         suggested: !connected(),
-        slashName: "connect",
+        slashName: "providers",
+        slashAliases: ["connect"],
         run: () => {
           dialog.replace(() => <DialogProviderList />)
         },

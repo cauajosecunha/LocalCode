@@ -6,6 +6,7 @@ import path from "path"
 import { resetDatabase } from "../fixture/db"
 import { TestInstance } from "../fixture/fixture"
 import { markPluginDependenciesReady } from "../fixture/plugin"
+import { Server } from "../../src/server/server"
 import { testEffect } from "../lib/effect"
 import { httpApiLayer, request } from "./httpapi-layer"
 
@@ -400,7 +401,29 @@ describe("provider HttpApi", () => {
   )
 
   it.instance(
-    "filters provider list to self-hosted and configured providers only",
+    "returns no default providers when none are configured",
+    Effect.gen(function* () {
+      const directory = (yield* TestInstance).directory
+      const providerResponse = yield* request("/provider", {
+        headers: { "x-opencode-directory": directory },
+      })
+      const configuredResponse = yield* request("/provider/configured", {
+        headers: { "x-opencode-directory": directory },
+      })
+
+      expect(providerResponse.status).toBe(200)
+      expect(configuredResponse.status).toBe(200)
+      const body = (yield* providerResponse.json) as { all: Array<{ id: string }>; connected: string[] }
+      const configured = (yield* configuredResponse.json) as unknown[]
+      expect(body.all).toEqual([])
+      expect(body.connected).toEqual([])
+      expect(configured).toEqual([])
+    }),
+    projectOptions,
+  )
+
+  it.instance(
+    "filters provider list to configured providers only without built-in defaults",
     Effect.gen(function* () {
       const directory = (yield* TestInstance).directory
       yield* setEnvScoped(
@@ -419,9 +442,11 @@ describe("provider HttpApi", () => {
         connected: string[]
       }
       const ids = body.all.map((item) => item.id).sort()
-      expect(ids).toEqual(["llamacpp", "lmstudio", "my-custom-vllm", "ollama"])
-      expect(body.all.find((item) => item.id === "lmstudio")?.name).toBe("LM Studio (Local)")
+      expect(ids).toEqual(["my-custom-vllm"])
       expect(body.connected).not.toContain("openai")
+      expect(ids).not.toContain("llamacpp")
+      expect(ids).not.toContain("lmstudio")
+      expect(ids).not.toContain("ollama")
       expect(ids).not.toContain("opencode")
       expect(ids).not.toContain("opencode-go")
       expect(ids).not.toContain("anthropic")
@@ -438,5 +463,102 @@ describe("provider HttpApi", () => {
         },
       },
     },
+  )
+
+  it.instance(
+    "supports full CRUD lifecycle for custom self-hosted providers",
+    Effect.gen(function* () {
+      const directory = (yield* TestInstance).directory
+      const app = Server.Default().app
+      const headers = { "x-opencode-directory": directory, "content-type": "application/json" }
+
+      // Create
+      const createResponse = yield* Effect.promise(() =>
+        Promise.resolve(
+          app.request("/provider", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              name: "Meu vLLM Local",
+              baseURL: "http://127.0.0.1:18080/v1",
+              models: ["qwen3-coder"],
+              apiKey: "secret-key",
+            }),
+          }),
+        ),
+      )
+      expect(createResponse.status).toBe(200)
+      const created = (yield* Effect.promise(() => createResponse.json())) as {
+        id: string
+        name: string
+        npm: string
+        baseURL: string
+        models: string[]
+        hasApiKey: boolean
+        source: string
+      }
+      expect(created).toEqual({
+        id: "meu-vllm-local",
+        name: "Meu vLLM Local",
+        npm: "@ai-sdk/openai-compatible",
+        baseURL: "http://127.0.0.1:18080/v1",
+        models: ["qwen3-coder"],
+        hasApiKey: true,
+        source: "global",
+      })
+
+      // Read
+      const configuredResponse = yield* Effect.promise(() =>
+        Promise.resolve(app.request("/provider/configured", { headers })),
+      )
+      expect(configuredResponse.status).toBe(200)
+      expect(yield* Effect.promise(() => configuredResponse.json())).toEqual([created])
+
+      // Update (rename, update URL, switch to auto-detect, clear API key)
+      const updateResponse = yield* Effect.promise(() =>
+        Promise.resolve(
+          app.request(`/provider/${created.id}`, {
+            method: "PUT",
+            headers,
+            body: JSON.stringify({
+              name: "Meu vLLM Atualizado",
+              baseURL: "http://127.0.0.1:18081/v1",
+              models: [],
+              clearApiKey: true,
+            }),
+          }),
+        ),
+      )
+      expect(updateResponse.status).toBe(200)
+      const updated = (yield* Effect.promise(() => updateResponse.json())) as typeof created
+      expect(updated).toEqual({
+        id: "meu-vllm-local",
+        name: "Meu vLLM Atualizado",
+        npm: "@ai-sdk/openai-compatible",
+        baseURL: "http://127.0.0.1:18081/v1",
+        models: [],
+        hasApiKey: false,
+        source: "global",
+      })
+
+      // Delete
+      const deleteResponse = yield* Effect.promise(() =>
+        Promise.resolve(
+          app.request(`/provider/${created.id}`, {
+            method: "DELETE",
+            headers,
+          }),
+        ),
+      )
+      expect(deleteResponse.status).toBe(200)
+      expect(yield* Effect.promise(() => deleteResponse.json())).toBe(true)
+
+      const afterDelete = yield* Effect.promise(() =>
+        Promise.resolve(app.request("/provider/configured", { headers })),
+      )
+      expect(afterDelete.status).toBe(200)
+      expect(yield* Effect.promise(() => afterDelete.json())).toEqual([])
+    }),
+    projectOptions,
   )
 })

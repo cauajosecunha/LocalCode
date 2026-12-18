@@ -59,15 +59,7 @@ export const ModelsCommand = effectCmd({
       return
     }
 
-    const locals = ["llamacpp", "lmstudio", "ollama"]
-    const ids = Object.keys(providers).sort((a, b) => {
-      const aIndex = locals.indexOf(a)
-      const bIndex = locals.indexOf(b)
-      if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex
-      if (aIndex !== -1) return -1
-      if (bIndex !== -1) return 1
-      return a.localeCompare(b)
-    })
+    const ids = Object.keys(providers).sort((a, b) => a.localeCompare(b))
 
     for (const providerID of ids) print(ProviderV2.ID.make(providerID), args.verbose)
   }),

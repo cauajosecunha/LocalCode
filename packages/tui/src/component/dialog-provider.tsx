@@ -1,28 +1,30 @@
-import { createMemo, createSignal, onMount, Show } from "solid-js"
-import { useSync } from "../context/sync"
+import { createMemo, createResource, createSignal, onMount } from "solid-js"
 import { map, pipe, sortBy } from "remeda"
-import { DialogSelect } from "../ui/dialog-select"
+import {
+  deriveCustomProviderID,
+  isValidProviderBaseURL,
+  normalizeCustomProviderID,
+  parseProviderModelList,
+} from "@opencode-ai/core/provider"
+import type { ProviderConfiguredResponse } from "@opencode-ai/sdk/v2"
+
+type ConfiguredProviderInfo = ProviderConfiguredResponse[number]
+import { useSync } from "../context/sync"
+import { DialogSelect, type DialogSelectOption } from "../ui/dialog-select"
 import { useDialog } from "../ui/dialog"
 import { useSDK } from "../context/sdk"
 import { DialogPrompt } from "../ui/dialog-prompt"
-import { Link } from "../ui/link"
+import { DialogConfirm } from "../ui/dialog-confirm"
 import { useTheme } from "../context/theme"
-import { TextAttributes } from "@opentui/core"
-import type { ProviderAuthAuthorization, ProviderAuthMethod } from "@opencode-ai/sdk/v2"
 import { DialogModel } from "./dialog-model"
 import { useToast } from "../ui/toast"
 import { useConnected } from "./use-connected"
-import { useBindings } from "../keymap"
-import { useClipboard } from "../context/clipboard"
+import { useCommandShortcut } from "../keymap"
+import { errorMessage } from "../util/error"
 
-const PROVIDER_PRIORITY: Record<string, number> = {
-  llamacpp: 0,
-  lmstudio: 1,
-  ollama: 2,
-}
+export { deriveCustomProviderID, normalizeCustomProviderID }
 
 const CUSTOM_PROVIDER_OPTION_VALUE = "__opencode_custom_provider__"
-const CUSTOM_PROVIDER_ID = /^[a-z0-9][a-z0-9-_]*$/
 
 type ProviderOptionBase = {
   title: string
@@ -45,7 +47,6 @@ export function providerOptions(list: { id: string; name: string }[]): ProviderO
     ...pipe(
       list,
       sortBy(
-        (x) => PROVIDER_PRIORITY[x.id] ?? 99,
         (x) => x.name.toLowerCase(),
         (x) => x.id,
       ),
@@ -54,44 +55,75 @@ export function providerOptions(list: { id: string; name: string }[]): ProviderO
         title: provider.name,
         value: provider.id,
         providerID: provider.id,
-        description: {
-          llamacpp: "http://127.0.0.1:8080/v1",
-          lmstudio: "http://127.0.0.1:1234/v1",
-          ollama: "http://127.0.0.1:11434/v1",
-        }[provider.id],
-        category: provider.id in PROVIDER_PRIORITY ? "Self-Hosted" : "Custom",
+        category: "Provedores configurados",
       })),
     ),
     {
       type: "custom",
-      title: "OpenAI-Compatible",
+      title: "+ Adicionar provedor",
       value: CUSTOM_PROVIDER_OPTION_VALUE,
-      description: "Adicionar API auto-hospedada (vLLM, LocalAI, etc.)",
-      category: "Self-Hosted",
+      description: "Adicionar API auto-hospedada (OpenAI-Compatible)",
+      category: list.length === 0 ? "Provedores" : "Ações",
     },
   ]
 }
 
-export function normalizeCustomProviderID(value: string) {
-  const providerID = value.trim().replace(/^@ai-sdk\//, "")
-  if (!CUSTOM_PROVIDER_ID.test(providerID)) return
-  return providerID
+type PromptUI = {
+  dialog: ReturnType<typeof useDialog>
+  toast: ReturnType<typeof useToast>
+  theme: ReturnType<typeof useTheme>["theme"]
 }
 
-export function deriveCustomProviderID(name: string, existingIDs?: Iterable<string>) {
-  const slug = name
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-_]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-  const base = CUSTOM_PROVIDER_ID.test(slug) ? slug : "openai-compatible"
-  const taken = new Set(existingIDs ?? [])
-  if (!taken.has(base)) return base
-  let index = 2
-  while (taken.has(`${base}-${index}`)) index++
-  return `${base}-${index}`
+async function promptProviderName(ui: PromptUI, initialValue?: string): Promise<string | undefined> {
+  const value = await DialogPrompt.show(ui.dialog, "OpenAI-Compatible — Nome", {
+    value: initialValue,
+    placeholder: "Ex.: Meu vLLM, LocalAI, Ollama",
+    description: () => (
+      <text fg={ui.theme.textMuted}>Informe um nome para identificar este provedor auto-hospedado.</text>
+    ),
+  })
+  if (value === null) return
+  const trimmed = value.trim()
+  if (trimmed) return trimmed
+
+  ui.toast.show({
+    variant: "error",
+    message: "O nome do provedor é obrigatório.",
+  })
+  return promptProviderName(ui, initialValue)
+}
+
+async function promptBaseURL(ui: PromptUI, initialValue?: string): Promise<string | undefined> {
+  const value = await DialogPrompt.show(ui.dialog, "OpenAI-Compatible — Base URL", {
+    value: initialValue,
+    placeholder: "http://127.0.0.1:8000/v1",
+    description: () => (
+      <text fg={ui.theme.textMuted}>
+        URL base da API compatível com OpenAI (deve começar com http:// ou https://).
+      </text>
+    ),
+  })
+  if (value === null) return
+  const trimmed = value.trim()
+  if (isValidProviderBaseURL(trimmed)) return trimmed
+
+  ui.toast.show({
+    variant: "error",
+    message: "Informe uma URL válida começando com http:// ou https://.",
+  })
+  return promptBaseURL(ui, initialValue)
+}
+
+async function promptModels(ui: PromptUI, initialValue?: string): Promise<string[] | undefined> {
+  const value = await DialogPrompt.show(ui.dialog, "OpenAI-Compatible — Modelos (opcional)", {
+    value: initialValue,
+    placeholder: "Opcional (separe por vírgula ou Enter para detectar via /v1/models)",
+    description: () => (
+      <text fg={ui.theme.textMuted}>Deixe vazio para detectar automaticamente os modelos ativos do servidor.</text>
+    ),
+  })
+  if (value === null) return
+  return parseProviderModelList(value)
 }
 
 export function createDialogProviderOptions() {
@@ -101,59 +133,22 @@ export function createDialogProviderOptions() {
   const toast = useToast()
   const { theme } = useTheme()
   const onboarded = useConnected()
+  const ui: PromptUI = { dialog, toast, theme }
 
-  async function promptProviderName(): Promise<string | undefined> {
-    const value = await DialogPrompt.show(dialog, "OpenAI-Compatible — Nome", {
-      placeholder: "Ex.: Meu vLLM, LocalAI, SGLang",
-      description: () => (
-        <text fg={theme.textMuted}>Informe um nome para identificar este provedor auto-hospedado.</text>
-      ),
-    })
-    if (value === null) return
-    const trimmed = value.trim()
-    if (trimmed) return trimmed
-
-    toast.show({
-      variant: "error",
-      message: "O nome do provedor é obrigatório.",
-    })
-    return promptProviderName()
-  }
-
-  async function promptBaseURL(): Promise<string | undefined> {
-    const value = await DialogPrompt.show(dialog, "OpenAI-Compatible — Base URL", {
-      placeholder: "http://127.0.0.1:8000/v1",
-      description: () => (
-        <text fg={theme.textMuted}>URL base da API compatível com OpenAI (deve começar com http:// ou https://).</text>
-      ),
-    })
-    if (value === null) return
-    const trimmed = value.trim()
-    if (/^https?:\/\/\S+$/.test(trimmed)) return trimmed
-
-    toast.show({
-      variant: "error",
-      message: "Informe uma URL válida começando com http:// ou https://.",
-    })
-    return promptBaseURL()
+  async function refreshRuntime() {
+    await sdk.client.instance.dispose()
+    await sync.bootstrap({ fatal: false })
   }
 
   async function setupCustomOpenAICompatible() {
-    const name = await promptProviderName()
+    const name = await promptProviderName(ui)
     if (!name) return
 
-    const baseURL = await promptBaseURL()
+    const baseURL = await promptBaseURL(ui)
     if (!baseURL) return
 
-    const modelInput = await DialogPrompt.show(dialog, "OpenAI-Compatible — Modelo (opcional)", {
-      placeholder: "Opcional (Enter para detectar via /v1/models)",
-      description: () => (
-        <text fg={theme.textMuted}>
-          Deixe vazio para detectar automaticamente os modelos ativos do servidor.
-        </text>
-      ),
-    })
-    if (modelInput === null) return
+    const models = await promptModels(ui)
+    if (!models) return
 
     const apiKeyInput = await DialogPrompt.show(dialog, "OpenAI-Compatible — API Key (opcional)", {
       placeholder: "Opcional (Enter para pular)",
@@ -163,40 +158,27 @@ export function createDialogProviderOptions() {
     })
     if (apiKeyInput === null) return
 
-    const existingIDs = sync.data.provider_next.all.map((p) => p.id)
-    const providerID = deriveCustomProviderID(name, existingIDs)
-    const modelID = modelInput.trim()
     const apiKey = apiKeyInput.trim()
-
-    if (apiKey) {
-      await sdk.client.auth.set({
-        providerID,
-        auth: {
-          type: "api",
-          key: apiKey,
-        },
+    const created = await sdk.client.provider.create({
+      name,
+      baseURL,
+      ...(models.length > 0 ? { models } : {}),
+      ...(apiKey ? { apiKey } : {}),
+    })
+    if (created.error || !created.data) {
+      toast.show({
+        variant: "error",
+        message: errorMessage(created.error ?? "Falha ao criar provedor."),
       })
+      dialog.replace(() => <DialogProvider />)
+      return
     }
 
-    await sdk.client.global.config.update({
-      config: {
-        provider: {
-          [providerID]: {
-            npm: "@ai-sdk/openai-compatible",
-            name,
-            options: { baseURL },
-            ...(modelID ? { models: { [modelID]: { name: modelID } } } : {}),
-          },
-        },
-      },
-    })
+    await refreshRuntime()
 
-    await sdk.client.instance.dispose()
-    await sync.bootstrap()
-
-    const loaded = sync.data.provider.find((p) => p.id === providerID)
+    const loaded = sync.data.provider.find((p) => p.id === created.data.id)
     if (loaded && Object.keys(loaded.models).length > 0) {
-      dialog.replace(() => <DialogModel providerID={providerID} />)
+      dialog.replace(() => <DialogModel providerID={created.data.id} />)
       return
     }
 
@@ -204,7 +186,7 @@ export function createDialogProviderOptions() {
       variant: "info",
       message: `Provedor "${name}" salvo. Inicie o servidor em ${baseURL} para listar modelos.`,
     })
-    dialog.clear()
+    dialog.replace(() => <DialogProvider />)
   }
 
   const options = createMemo(() => {
@@ -232,300 +214,355 @@ export function createDialogProviderOptions() {
           description: provider.description,
           category: provider.category,
           gutter: connected && onboarded() ? () => <text fg={theme.success}>✓</text> : undefined,
-          async onSelect() {
-            const methods = sync.data.provider_auth[providerID] ?? [
-              {
-                type: "api",
-                label: "API key",
-              },
-            ]
-            let index: number | null = 0
-            if (methods.length > 1) {
-              index = await new Promise<number | null>((resolve) => {
-                dialog.replace(
-                  () => (
-                    <DialogSelect
-                      title="Select auth method"
-                      options={methods.map((x, index) => ({
-                        title: x.label,
-                        value: index,
-                      }))}
-                      onSelect={(option) => resolve(option.value)}
-                    />
-                  ),
-                  () => resolve(null),
-                )
-              })
-            }
-            if (index == null) return
-            const method = methods[index]
-            if (method.type === "oauth") {
-              let inputs: Record<string, string> | undefined
-              if (method.prompts?.length) {
-                const value = await PromptsMethod({
-                  dialog,
-                  prompts: method.prompts,
-                })
-                if (!value) return
-                inputs = value
-              }
-
-              const result = await sdk.client.provider.oauth.authorize({
-                providerID,
-                method: index,
-                inputs,
-              })
-              if (result.error) {
-                toast.show({
-                  variant: "error",
-                  message: JSON.stringify(result.error),
-                })
-                dialog.clear()
-                return
-              }
-              if (result.data?.method === "code") {
-                dialog.replace(() => (
-                  <CodeMethod providerID={providerID} title={method.label} index={index} authorization={result.data!} />
-                ))
-              }
-              if (result.data?.method === "auto") {
-                dialog.replace(() => (
-                  <AutoMethod providerID={providerID} title={method.label} index={index} authorization={result.data!} />
-                ))
-              }
-            }
-            if (method.type === "api") {
-              let metadata: Record<string, string> | undefined
-              if (method.prompts?.length) {
-                const value = await PromptsMethod({ dialog, prompts: method.prompts })
-                if (!value) return
-                metadata = value
-              }
-              return dialog.replace(() => (
-                <ApiMethod providerID={providerID} title={method.label} metadata={metadata} />
-              ))
-            }
+          onSelect() {
+            dialog.replace(() => <DialogProvider />)
           },
         }
       }),
     )
   })
+
   return options
 }
 
 export function DialogProvider() {
-  const options = createDialogProviderOptions()
-  return <DialogSelect title="Connect a provider" options={options()} />
-}
-
-interface AutoMethodProps {
-  index: number
-  providerID: string
-  title: string
-  authorization: ProviderAuthAuthorization
-}
-function AutoMethod(props: AutoMethodProps) {
-  const { theme } = useTheme()
-  const sdk = useSDK()
-  const dialog = useDialog()
   const sync = useSync()
+  const dialog = useDialog()
+  const sdk = useSDK()
   const toast = useToast()
-  const clipboard = useClipboard()
+  const { theme } = useTheme()
+  const ui: PromptUI = { dialog, toast, theme }
+  const deleteHint = useCommandShortcut("dialog.provider.delete")
+  const [toDelete, setToDelete] = createSignal<string>()
+  const [busy, setBusy] = createSignal(false)
 
-  useBindings(() => ({
-    bindings: [
-      {
-        key: "c",
-        desc: "Copy provider code",
-        group: "Dialog",
-        cmd: () => {
-          const code =
-            props.authorization.instructions.match(/[A-Z0-9]{4}-[A-Z0-9]{4,5}/)?.[0] ?? props.authorization.url
-          clipboard
-            .write?.(code)
-            .then(() => toast.show({ message: "Copied to clipboard", variant: "info" }))
-            .catch(toast.error)
-        },
-      },
-    ],
-  }))
+  const [configured, { refetch }] = createResource(async () => {
+    const result = await sdk.client.provider.configured()
+    return result.data ?? []
+  })
 
-  onMount(async () => {
-    const result = await sdk.client.provider.oauth.callback({
-      providerID: props.providerID,
-      method: props.index,
-    })
-    if (result.error) {
-      toast.show({
-        variant: "error",
-        message:
-          "name" in result.error && result.error.name === "ProviderAuthOauthCallbackFailed"
-            ? "OAuth authorization failed. Try /connect again."
-            : JSON.stringify(result.error),
-      })
-      dialog.clear()
+  onMount(() => {
+    dialog.setSize("large")
+  })
+
+  async function refreshRuntime() {
+    await sdk.client.instance.dispose()
+    await sync.bootstrap({ fatal: false })
+    await refetch()
+  }
+
+  async function createProvider() {
+    const name = await promptProviderName(ui)
+    if (!name) {
+      dialog.replace(() => <DialogProvider />)
       return
     }
-    await sdk.client.instance.dispose()
-    await sync.bootstrap()
-    dialog.replace(() => <DialogModel providerID={props.providerID} />)
+
+    const baseURL = await promptBaseURL(ui)
+    if (!baseURL) {
+      dialog.replace(() => <DialogProvider />)
+      return
+    }
+
+    const models = await promptModels(ui)
+    if (!models) {
+      dialog.replace(() => <DialogProvider />)
+      return
+    }
+
+    const apiKeyInput = await DialogPrompt.show(dialog, "OpenAI-Compatible — API Key (opcional)", {
+      placeholder: "Opcional (Enter para pular)",
+      description: () => (
+        <text fg={theme.textMuted}>Preencha apenas se o seu servidor exigir autenticação Bearer.</text>
+      ),
+    })
+    if (apiKeyInput === null) {
+      dialog.replace(() => <DialogProvider />)
+      return
+    }
+
+    const apiKey = apiKeyInput.trim()
+    const created = await sdk.client.provider.create({
+      name,
+      baseURL,
+      ...(models.length > 0 ? { models } : {}),
+      ...(apiKey ? { apiKey } : {}),
+    })
+    if (created.error || !created.data) {
+      toast.show({
+        variant: "error",
+        message: errorMessage(created.error ?? "Falha ao adicionar provedor."),
+      })
+      dialog.replace(() => <DialogProvider />)
+      return
+    }
+
+    await refreshRuntime()
+    toast.show({
+      variant: "success",
+      message: `Provedor "${created.data.name}" adicionado.`,
+    })
+    dialog.replace(() => <DialogProvider />)
+  }
+
+  async function updateProvider(
+    item: ConfiguredProviderInfo,
+    patch: {
+      name?: string
+      baseURL?: string
+      models?: string[]
+      apiKey?: string
+      clearApiKey?: boolean
+    },
+    successMessage: string,
+  ) {
+    const updated = await sdk.client.provider.update({
+      providerID: item.id,
+      ...patch,
+    })
+    if (updated.error) {
+      toast.show({
+        variant: "error",
+        message: errorMessage(updated.error),
+      })
+      dialog.replace(() => <DialogProvider />)
+      return
+    }
+    await refreshRuntime()
+    toast.show({
+      variant: "success",
+      message: successMessage,
+    })
+    dialog.replace(() => <DialogProvider />)
+  }
+
+  async function removeProvider(item: ConfiguredProviderInfo) {
+    if (busy()) return
+    setBusy(true)
+    const removed = await sdk.client.provider.remove({ providerID: item.id })
+    setBusy(false)
+    setToDelete(undefined)
+    if (removed.error) {
+      toast.show({
+        variant: "error",
+        message: errorMessage(removed.error),
+      })
+      return
+    }
+    await refreshRuntime()
+    toast.show({
+      variant: "success",
+      message: `Provedor "${item.name}" removido.`,
+    })
+  }
+
+  function openManageMenu(item: ConfiguredProviderInfo) {
+    const loaded = sync.data.provider.find((p) => p.id === item.id)
+    const hasLoadedModels = Boolean(loaded && Object.keys(loaded.models).length > 0)
+    const options: DialogSelectOption<string>[] = [
+      ...(hasLoadedModels
+        ? [
+            {
+              title: "Selecionar modelo",
+              value: "models",
+              description: `Abrir modelos disponíveis de ${item.name}`,
+              onSelect() {
+                dialog.replace(() => <DialogModel providerID={item.id} />)
+              },
+            },
+          ]
+        : []),
+      {
+        title: "Editar nome",
+        value: "edit_name",
+        description: item.name,
+        async onSelect() {
+          const name = await promptProviderName(ui, item.name)
+          if (!name) {
+            openManageMenu(item)
+            return
+          }
+          await updateProvider(item, { name }, `Nome atualizado para "${name}".`)
+        },
+      },
+      {
+        title: "Editar Base URL",
+        value: "edit_url",
+        description: item.baseURL,
+        async onSelect() {
+          const baseURL = await promptBaseURL(ui, item.baseURL)
+          if (!baseURL) {
+            openManageMenu(item)
+            return
+          }
+          await updateProvider(item, { baseURL }, `Base URL atualizada para ${baseURL}.`)
+        },
+      },
+      {
+        title: "Editar modelos",
+        value: "edit_models",
+        description: item.models.length > 0 ? item.models.join(", ") : "Auto-detect via /v1/models",
+        async onSelect() {
+          const models = await promptModels(ui, item.models.join(", "))
+          if (!models) {
+            openManageMenu(item)
+            return
+          }
+          await updateProvider(
+            item,
+            { models },
+            models.length > 0
+              ? `Modelos de "${item.name}" atualizados.`
+              : `Auto-detecção ativada para "${item.name}".`,
+          )
+        },
+      },
+      {
+        title: item.hasApiKey ? "Atualizar API Key" : "Definir API Key",
+        value: "set_key",
+        description: item.hasApiKey ? "Substituir credencial salva" : "Nenhuma API key salva",
+        async onSelect() {
+          const key = await DialogPrompt.show(dialog, `${item.name} — API Key`, {
+            placeholder: "Informe a API key Bearer",
+            description: () => <text fg={theme.textMuted}>Salva de forma segura em auth.json.</text>,
+          })
+          if (key === null) {
+            openManageMenu(item)
+            return
+          }
+          const trimmed = key.trim()
+          if (!trimmed) {
+            openManageMenu(item)
+            return
+          }
+          await updateProvider(item, { apiKey: trimmed }, `API key de "${item.name}" atualizada.`)
+        },
+      },
+      ...(item.hasApiKey
+        ? [
+            {
+              title: "Remover API Key",
+              value: "clear_key",
+              description: "Excluir credencial Bearer salva",
+              async onSelect() {
+                await updateProvider(item, { clearApiKey: true }, `API key de "${item.name}" removida.`)
+              },
+            },
+          ]
+        : []),
+      ...(item.source === "global" || item.hasApiKey
+        ? [
+            {
+              title: "Excluir provedor",
+              value: "delete",
+              description: "Remover provedor da configuração global",
+              async onSelect() {
+                const confirmed = await DialogConfirm.show(
+                  dialog,
+                  "Excluir provedor",
+                  `Deseja remover "${item.name}" (${item.baseURL})?`,
+                )
+                if (!confirmed) {
+                  dialog.replace(() => <DialogProvider />)
+                  return
+                }
+                await removeProvider(item)
+                dialog.replace(() => <DialogProvider />)
+              },
+            },
+          ]
+        : []),
+      {
+        title: "Voltar",
+        value: "back",
+        onSelect() {
+          dialog.replace(() => <DialogProvider />)
+        },
+      },
+    ]
+
+    dialog.replace(() => (
+      <DialogSelect
+        title={`${item.name} (${item.id})`}
+        options={options}
+        placeholder="Escolha uma ação..."
+      />
+    ))
+  }
+
+  const options = createMemo<DialogSelectOption<string>[]>(() => {
+    const list = configured() ?? []
+    const deletingID = toDelete()
+
+    const items: DialogSelectOption<string>[] = list.map((item) => {
+      const loaded = sync.data.provider.find((p) => p.id === item.id)
+      const isDeleting = deletingID === item.id
+      const modelLabel = item.models.length > 0 ? item.models.join(", ") : "auto-detect"
+      const parts = [item.baseURL, modelLabel, item.hasApiKey ? "API key" : undefined].filter(Boolean)
+
+      return {
+        title: isDeleting ? `Pressione ${deleteHint()} novamente para excluir "${item.name}"` : item.name,
+        bg: isDeleting ? theme.error : undefined,
+        value: item.id,
+        description: parts.join(" · "),
+        category: item.source === "project" ? "Projeto (localcoder.json)" : "Provedores configurados",
+        gutter: () => <text fg={loaded ? theme.success : theme.textMuted}>{loaded ? "✓" : "○"}</text>,
+        onSelect() {
+          openManageMenu(item)
+        },
+      }
+    })
+
+    items.push({
+      title: "+ Adicionar provedor",
+      value: CUSTOM_PROVIDER_OPTION_VALUE,
+      description: "Cadastrar nova API auto-hospedada (OpenAI-Compatible)",
+      category: list.length === 0 ? "Nenhum provedor configurado" : "Ações",
+      async onSelect() {
+        await createProvider()
+      },
+    })
+
+    return items
   })
 
   return (
-    <box paddingLeft={2} paddingRight={2} gap={1} paddingBottom={1}>
-      <box flexDirection="row" justifyContent="space-between">
-        <text attributes={TextAttributes.BOLD} fg={theme.text}>
-          {props.title}
-        </text>
-        <text fg={theme.textMuted} onMouseUp={() => dialog.clear()}>
-          esc
-        </text>
-      </box>
-      <box gap={1}>
-        <Link href={props.authorization.url} fg={theme.primary} />
-        <text fg={theme.textMuted}>{props.authorization.instructions}</text>
-      </box>
-      <text fg={theme.textMuted}>Waiting for authorization…</text>
-      <text fg={theme.text}>
-        c <span style={{ fg: theme.textMuted }}>copy</span>
-      </text>
-    </box>
-  )
-}
-
-interface CodeMethodProps {
-  index: number
-  title: string
-  providerID: string
-  authorization: ProviderAuthAuthorization
-}
-function CodeMethod(props: CodeMethodProps) {
-  const { theme } = useTheme()
-  const sdk = useSDK()
-  const sync = useSync()
-  const dialog = useDialog()
-  const [error, setError] = createSignal(false)
-
-  return (
-    <DialogPrompt
-      title={props.title}
-      placeholder="Authorization code"
-      onConfirm={async (value) => {
-        const { error } = await sdk.client.provider.oauth.callback({
-          providerID: props.providerID,
-          method: props.index,
-          code: value,
-        })
-        if (!error) {
-          await sdk.client.instance.dispose()
-          await sync.bootstrap()
-          dialog.replace(() => <DialogModel providerID={props.providerID} />)
-          return
-        }
-        setError(true)
+    <DialogSelect
+      title="Provedores (OpenAI-Compatible)"
+      placeholder="Filtrar provedores..."
+      options={options()}
+      onMove={() => {
+        setToDelete(undefined)
       }}
-      description={() => (
-        <box gap={1}>
-          <text fg={theme.textMuted}>{props.authorization.instructions}</text>
-          <Link href={props.authorization.url} fg={theme.primary} />
-          <Show when={error()}>
-            <text fg={theme.error}>Invalid code</text>
-          </Show>
-        </box>
-      )}
-    />
-  )
-}
-
-interface ApiMethodProps {
-  providerID: string
-  title: string
-  metadata?: Record<string, string>
-  custom?: boolean
-}
-function ApiMethod(props: ApiMethodProps) {
-  const dialog = useDialog()
-  const sdk = useSDK()
-  const sync = useSync()
-  const toast = useToast()
-  const { theme } = useTheme()
-
-  return (
-    <DialogPrompt
-      title={props.title}
-      placeholder="API key"
-      onConfirm={async (value) => {
-        if (!value) return
-        await sdk.client.auth.set({
-          providerID: props.providerID,
-          auth: {
-            type: "api",
-            key: value,
-            ...(props.metadata ? { metadata: props.metadata } : {}),
+      actions={[
+        {
+          command: "dialog.provider.edit",
+          title: "editar",
+          disabled: (option) => !option || option.value === CUSTOM_PROVIDER_OPTION_VALUE,
+          onTrigger(option) {
+            const match = (configured() ?? []).find((item) => item.id === option.value)
+            if (match) openManageMenu(match)
           },
-        })
-        await sdk.client.instance.dispose()
-        await sync.bootstrap()
-        if (props.custom && !sync.data.provider_next.all.some((provider) => provider.id === props.providerID)) {
-          toast.show({
-            variant: "info",
-            message: `Saved credential for ${props.providerID}. Configure it in localcoder.json to use it.`,
-          })
-          dialog.clear()
-          return
-        }
-        dialog.replace(() => <DialogModel providerID={props.providerID} />)
-      }}
+        },
+        {
+          command: "dialog.provider.delete",
+          title: "excluir",
+          disabled: (option) => {
+            if (!option || option.value === CUSTOM_PROVIDER_OPTION_VALUE) return true
+            const match = (configured() ?? []).find((item) => item.id === option.value)
+            return !match || (match.source === "project" && !match.hasApiKey)
+          },
+          async onTrigger(option) {
+            const match = (configured() ?? []).find((item) => item.id === option.value)
+            if (!match) return
+            if (toDelete() !== match.id) {
+              setToDelete(match.id)
+              return
+            }
+            await removeProvider(match)
+          },
+        },
+      ]}
     />
   )
-}
-
-interface PromptsMethodProps {
-  dialog: ReturnType<typeof useDialog>
-  prompts: NonNullable<ProviderAuthMethod["prompts"]>[number][]
-}
-async function PromptsMethod(props: PromptsMethodProps) {
-  const inputs: Record<string, string> = {}
-  for (const prompt of props.prompts) {
-    if (prompt.when) {
-      const value = inputs[prompt.when.key]
-      if (value === undefined) continue
-      const matches = prompt.when.op === "eq" ? value === prompt.when.value : value !== prompt.when.value
-      if (!matches) continue
-    }
-
-    if (prompt.type === "select") {
-      const value = await new Promise<string | null>((resolve) => {
-        props.dialog.replace(
-          () => (
-            <DialogSelect
-              title={prompt.message}
-              options={prompt.options.map((x) => ({
-                title: x.label,
-                value: x.value,
-                description: x.hint,
-              }))}
-              onSelect={(option) => resolve(option.value)}
-            />
-          ),
-          () => resolve(null),
-        )
-      })
-      if (value === null) return null
-      inputs[prompt.key] = value
-      continue
-    }
-
-    const value = await new Promise<string | null>((resolve) => {
-      props.dialog.replace(
-        () => (
-          <DialogPrompt title={prompt.message} placeholder={prompt.placeholder} onConfirm={(value) => resolve(value)} />
-        ),
-        () => resolve(null),
-      )
-    })
-    if (value === null) return null
-    inputs[prompt.key] = value
-  }
-  return inputs
 }

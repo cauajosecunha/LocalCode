@@ -140,7 +140,10 @@ exports[`opencode CLI help-text snapshots every documented command emits stable 
 gerenciar provedores de IA e credenciais
 
 Commands:
-  localcoder providers list               list providers and credentials               [aliases: ls]
+  localcoder providers list               list configured providers and credentials    [aliases: ls]
+  localcoder providers add                add a custom self-hosted OpenAI-compatible provider
+  localcoder providers edit [provider]    edit a configured provider
+  localcoder providers remove [provider]  remove a configured provider         [aliases: rm, delete]
   localcoder providers login [url]        log in to a provider
   localcoder providers logout [provider]  log out from a configured provider
 
@@ -439,7 +442,7 @@ Options:
 exports[`opencode CLI help-text snapshots every documented command emits stable help text: opencode providers list --help 1`] = `
 "localcoder providers list
 
-list providers and credentials
+list configured providers and credentials
 
 Options:
   -h, --help        exibir ajuda                                                           [boolean]

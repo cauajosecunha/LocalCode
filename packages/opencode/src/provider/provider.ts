@@ -1057,124 +1057,6 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
         options,
       }
     }),
-    ollama: Effect.fnUntraced(function* (provider: Info) {
-      const cfg = (yield* dep.config()).provider?.["ollama"]
-      const baseURL = cfg?.options?.baseURL ?? provider.options?.baseURL ?? "http://127.0.0.1:11434/v1"
-      const tagsURL = baseURL.replace(/\/v1\/?$/, "") + "/api/tags"
-
-      let isRunning = false
-      yield* Effect.promise(async () => {
-        try {
-          const res = await fetch(tagsURL, { signal: AbortSignal.timeout(1500) })
-          if (res.ok) isRunning = true
-        } catch {}
-      })
-
-      return {
-        autoload: isRunning,
-        options: {
-          baseURL,
-          apiKey: "ollama",
-        },
-        async discoverModels(): Promise<Record<string, Model>> {
-          try {
-            const res = await fetch(tagsURL, { signal: AbortSignal.timeout(2000) })
-            if (!res.ok) return {}
-            const data = (await res.json()) as { models?: Array<{ name: string; model?: string }> }
-            if (!Array.isArray(data.models)) return {}
-            const result: Record<string, Model> = {}
-            for (const item of data.models) {
-              const name = item.name || item.model
-              if (typeof name === "string" && name.length > 0) {
-                result[name] = createLocalModel("ollama", name, name, baseURL)
-              }
-            }
-            return result
-          } catch {
-            return {}
-          }
-        },
-      }
-    }),
-    lmstudio: Effect.fnUntraced(function* (provider: Info) {
-      const cfg = (yield* dep.config()).provider?.["lmstudio"]
-      const baseURL = cfg?.options?.baseURL ?? provider.options?.baseURL ?? "http://127.0.0.1:1234/v1"
-      const modelsURL = baseURL.replace(/\/v1\/?$/, "") + "/v1/models"
-
-      let isRunning = false
-      yield* Effect.promise(async () => {
-        try {
-          const res = await fetch(modelsURL, { signal: AbortSignal.timeout(1500) })
-          if (res.ok) isRunning = true
-        } catch {}
-      })
-
-      return {
-        autoload: isRunning,
-        options: {
-          baseURL,
-          apiKey: "lmstudio",
-        },
-        async discoverModels(): Promise<Record<string, Model>> {
-          try {
-            const res = await fetch(modelsURL, { signal: AbortSignal.timeout(2000) })
-            if (!res.ok) return {}
-            const data = (await res.json()) as { data?: Array<{ id: string }> }
-            if (!Array.isArray(data.data)) return {}
-            const result: Record<string, Model> = {}
-            for (const item of data.data) {
-              if (typeof item.id === "string" && item.id.length > 0) {
-                result[item.id] = createLocalModel("lmstudio", item.id, item.id, baseURL)
-              }
-            }
-            return result
-          } catch {
-            return {}
-          }
-        },
-      }
-    }),
-    llamacpp: Effect.fnUntraced(function* (provider: Info) {
-      const env = yield* dep.env()
-      const cfg = (yield* dep.config()).provider?.["llamacpp"]
-      const baseURL =
-        env["LOCALCODER_SERVER_URL"] ??
-        env["LOCALCODER_LLAMACPP_HOST"] ??
-        env["LLAMACPP_URL"] ??
-        cfg?.options?.baseURL ??
-        provider.options?.baseURL ??
-        "http://127.0.0.1:8080/v1"
-      const modelsURL = baseURL.replace(/\/v1\/?$/, "") + "/v1/models"
-
-      return {
-        autoload: true,
-        options: {
-          baseURL,
-          apiKey: "llamacpp",
-        },
-        async discoverModels(): Promise<Record<string, Model>> {
-          try {
-            const res = await fetch(modelsURL, { signal: AbortSignal.timeout(1000) })
-            if (!res.ok) return {}
-            const data = (await res.json()) as {
-              models?: Array<{ name?: string; model?: string }>
-              data?: Array<{ id: string; meta?: { n_ctx?: number } }>
-            }
-            let ctx = 49152
-            let serverModelID: string | undefined = undefined
-            if (Array.isArray(data.data) && data.data[0]) {
-              ctx = data.data[0].meta?.n_ctx ?? 49152
-              serverModelID = data.data[0].id
-            }
-            return {
-              default: createLocalModel("llamacpp", "default", "default", baseURL, ctx, serverModelID),
-            }
-          } catch {
-            return {}
-          }
-        },
-      }
-    }),
   }
 }
 
@@ -1630,62 +1512,6 @@ const layer = Layer.effect(
         const catalog = mapValues(modelsDev, fromModelsDevProvider)
         const database = mapValues(catalog, toPublicInfo)
 
-        if (!database["ollama"]) {
-          const ollamaID = ProviderV2.ID.make("ollama")
-          database[ollamaID] = {
-            id: ollamaID,
-            name: "Ollama (Local)",
-            source: "custom",
-            env: [],
-            options: {
-              baseURL: "http://127.0.0.1:11434/v1",
-            },
-            models: {
-              default: createLocalModel("ollama", "default", "default", "http://127.0.0.1:11434/v1"),
-            },
-          }
-        }
-
-        if (!database["lmstudio"]) {
-          const lmID = ProviderV2.ID.make("lmstudio")
-          database[lmID] = {
-            id: lmID,
-            name: "LM Studio (Local)",
-            source: "custom",
-            env: [],
-            options: {
-              baseURL: "http://127.0.0.1:1234/v1",
-            },
-            models: {
-              default: createLocalModel("lmstudio", "default", "default", "http://127.0.0.1:1234/v1"),
-            },
-          }
-        } else {
-          database["lmstudio"].name = "LM Studio (Local)"
-        }
-
-        if (!database["llamacpp"]) {
-          const llamaID = ProviderV2.ID.make("llamacpp")
-          database[llamaID] = {
-            id: llamaID,
-            name: "Llama.cpp (Local)",
-            source: "custom",
-            env: [],
-            options: {
-              baseURL: "http://127.0.0.1:8080/v1",
-            },
-            models: {
-              default: createLocalModel(
-                "llamacpp",
-                "default",
-                "default",
-                "http://127.0.0.1:8080/v1",
-                49152,
-              ),
-            },
-          }
-        }
-
         const providers: Record<ProviderV2.ID, Info> = {} as Record<ProviderV2.ID, Info>
         const languages = new Map<string, LanguageModelV3>()
         const modelLoaders: {
@@ -1725,11 +1551,6 @@ const layer = Layer.effect(
         // now read config providers - includes any modifications from plugin config() hook
         const configProviders = Object.entries(cfg.provider ?? {})
         const configuredIDs = new Set(configProviders.map(([id]) => ProviderV2.ID.make(id)))
-        const selfHostedIDs = new Set([
-          ProviderV2.ID.make("llamacpp"),
-          ProviderV2.ID.make("lmstudio"),
-          ProviderV2.ID.make("ollama"),
-        ])
         const disabled = new Set(cfg.disabled_providers ?? [])
         const enabled = cfg.enabled_providers ? new Set(cfg.enabled_providers) : undefined
 
@@ -1741,7 +1562,6 @@ const layer = Layer.effect(
 
         function isImplicitLoadAllowed(providerID: ProviderV2.ID): boolean {
           if (!isProviderAllowed(providerID)) return false
-          if (selfHostedIDs.has(providerID)) return true
           if (configuredIDs.has(providerID)) return true
           if (enabled?.has(providerID)) return true
           return false
@@ -1953,7 +1773,7 @@ const layer = Layer.effect(
         // Discover models dynamically for custom OpenAI-compatible config providers with no fixed models
         for (const [id, providerCfg] of configProviders) {
           const providerID = ProviderV2.ID.make(id)
-          if (selfHostedIDs.has(providerID) || discoveryLoaders[providerID]) continue
+          if (discoveryLoaders[providerID]) continue
           if (!isProviderAllowed(providerID)) continue
           const entry = providers[providerID]
           if (!entry || Object.keys(entry.models).length > 0) continue
@@ -2356,26 +2176,6 @@ const layer = Layer.effect(
       }
 
       const configured = Object.keys(cfg.provider ?? {})
-
-      // Prioritize local providers when no custom provider is configured (or when explicitly configured)
-      const localProviderIDs = [
-        ProviderV2.ID.make("llamacpp"),
-        ProviderV2.ID.make("lmstudio"),
-        ProviderV2.ID.make("ollama"),
-      ]
-      for (const localID of localProviderIDs) {
-        if (configured.length > 0 && !configured.includes(localID)) continue
-        const local = s.providers[localID]
-        if (local && Object.keys(local.models).length > 0) {
-          const [localModel] = sort(Object.values(local.models))
-          if (localModel) {
-            return {
-              providerID: local.id,
-              modelID: localModel.id,
-            }
-          }
-        }
-      }
 
       const provider = Object.values(s.providers).find((p) => configured.length === 0 || configured.includes(p.id))
       if (!provider) return yield* new NoProvidersError()

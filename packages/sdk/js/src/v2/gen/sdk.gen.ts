@@ -140,12 +140,20 @@ import type {
   PromptInput,
   ProviderAuthErrors,
   ProviderAuthResponses,
+  ProviderConfiguredErrors,
+  ProviderConfiguredResponses,
+  ProviderCreateErrors,
+  ProviderCreateResponses,
   ProviderListErrors,
   ProviderListResponses,
   ProviderOauthAuthorizeErrors,
   ProviderOauthAuthorizeResponses,
   ProviderOauthCallbackErrors,
   ProviderOauthCallbackResponses,
+  ProviderRemoveErrors,
+  ProviderRemoveResponses,
+  ProviderUpdateErrors,
+  ProviderUpdateResponses,
   PtyConnectErrors,
   PtyConnectResponses,
   PtyConnectTokenErrors,
@@ -3197,6 +3205,160 @@ export class Provider extends HeyApiClient {
       url: "/provider",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Create provider
+   *
+   * Create a custom self-hosted AI provider.
+   */
+  public create<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      id?: string
+      name?: string
+      baseURL?: string
+      models?: Array<string>
+      apiKey?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "id" },
+            { in: "body", key: "name" },
+            { in: "body", key: "baseURL" },
+            { in: "body", key: "models" },
+            { in: "body", key: "apiKey" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<ProviderCreateResponses, ProviderCreateErrors, ThrowOnError>({
+      url: "/provider",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * List configured providers
+   *
+   * Retrieve user-configured custom self-hosted providers.
+   */
+  public configured<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<ProviderConfiguredResponses, ProviderConfiguredErrors, ThrowOnError>({
+      url: "/provider/configured",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Delete provider
+   *
+   * Delete a custom self-hosted AI provider and its stored credential.
+   */
+  public remove<ThrowOnError extends boolean = false>(
+    parameters: {
+      providerID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "providerID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).delete<ProviderRemoveResponses, ProviderRemoveErrors, ThrowOnError>({
+      url: "/provider/{providerID}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Update provider
+   *
+   * Update a custom self-hosted AI provider.
+   */
+  public update<ThrowOnError extends boolean = false>(
+    parameters: {
+      providerID: string
+      directory?: string
+      workspace?: string
+      name?: string
+      baseURL?: string
+      models?: Array<string>
+      apiKey?: string
+      clearApiKey?: boolean
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "providerID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "name" },
+            { in: "body", key: "baseURL" },
+            { in: "body", key: "models" },
+            { in: "body", key: "apiKey" },
+            { in: "body", key: "clearApiKey" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).put<ProviderUpdateResponses, ProviderUpdateErrors, ThrowOnError>({
+      url: "/provider/{providerID}",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 

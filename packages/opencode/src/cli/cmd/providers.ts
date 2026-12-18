@@ -13,6 +13,12 @@ import { Config } from "@/config/config"
 import { Global } from "@opencode-ai/core/global"
 import { Plugin } from "../../plugin"
 import type { Hooks } from "@opencode-ai/plugin"
+import {
+  deriveCustomProviderID,
+  isValidProviderBaseURL,
+  parseProviderModelList,
+} from "@opencode-ai/core/provider"
+import type { ConfigProviderV1 } from "@opencode-ai/core/v1/config/provider"
 import { Process } from "@/util/process"
 import { errorMessage } from "@/util/error"
 import { text } from "node:stream/consumers"
@@ -241,58 +247,269 @@ export const ProvidersCommand = cmd({
   aliases: ["auth"],
   describe: "gerenciar provedores de IA e credenciais",
   builder: (yargs) =>
-    yargs.command(ProvidersListCommand).command(ProvidersLoginCommand).command(ProvidersLogoutCommand).demandCommand(),
+    yargs
+      .command(ProvidersListCommand)
+      .command(ProvidersAddCommand)
+      .command(ProvidersEditCommand)
+      .command(ProvidersRemoveCommand)
+      .command(ProvidersLoginCommand)
+      .command(ProvidersLogoutCommand)
+      .demandCommand(),
   async handler() {},
 })
 
 export const ProvidersListCommand = effectCmd({
   command: "list",
   aliases: ["ls"],
-  describe: "list providers and credentials",
-  // Lists global credentials + provider env vars; no project instance needed.
+  describe: "list configured providers and credentials",
+  // Lists global provider config + credentials; no project instance needed.
   instance: false,
   handler: Effect.fn("Cli.providers.list")(function* (_args) {
     const authSvc = yield* Auth.Service
+    const cfgSvc = yield* Config.Service
     const modelsDev = yield* ModelsDev.Service
 
     UI.empty()
-    const authPath = path.join(Global.Path.data, "auth.json")
-    const homedir = os.homedir()
-    const displayPath = authPath.startsWith(homedir) ? authPath.replace(homedir, "~") : authPath
-    yield* Prompt.intro(`Credentials ${UI.Style.TEXT_DIM}${displayPath}`)
-    const results = Object.entries(yield* Effect.orDie(authSvc.all()))
-    const database = yield* modelsDev.get()
+    const globalConfig = yield* cfgSvc.getGlobal()
+    const credentials = yield* Effect.orDie(authSvc.all())
+    const configured = Object.entries(globalConfig.provider ?? {})
 
-    for (const [providerID, result] of results) {
-      const name = database[providerID]?.name || providerID
-      yield* Prompt.log.info(`${name} ${UI.Style.TEXT_DIM}${result.type}`)
+    yield* Prompt.intro("Configured providers")
+    if (configured.length === 0) {
+      yield* Prompt.log.info("Nenhum provedor configurado. Use `localcoder providers add` ou `/providers` na TUI.")
     }
-
-    yield* Prompt.outro(`${results.length} credentials`)
-
-    const activeEnvVars: Array<{ provider: string; envVar: string }> = []
-
-    for (const [providerID, provider] of Object.entries(database)) {
-      for (const envVar of provider.env) {
-        if (process.env[envVar]) {
-          activeEnvVars.push({
-            provider: provider.name || providerID,
-            envVar,
-          })
-        }
-      }
+    for (const [id, entry] of configured) {
+      const baseURL = typeof entry.options?.baseURL === "string" ? entry.options.baseURL : (entry.api ?? "")
+      const models = Object.keys(entry.models ?? {})
+      const hasKey = Boolean(credentials[id]) || typeof entry.options?.apiKey === "string"
+      const meta = [baseURL, models.length ? models.join(", ") : "auto-detect", hasKey ? "API key" : undefined]
+        .filter(Boolean)
+        .join(" · ")
+      yield* Prompt.log.info(`${entry.name ?? id} ${UI.Style.TEXT_DIM}(${id}) ${meta}`)
     }
+    yield* Prompt.outro(`${configured.length} provider${configured.length === 1 ? "" : "s"}`)
 
-    if (activeEnvVars.length > 0) {
+    const results = Object.entries(credentials)
+    if (results.length > 0) {
+      const authPath = path.join(Global.Path.data, "auth.json")
+      const homedir = os.homedir()
+      const displayPath = authPath.startsWith(homedir) ? authPath.replace(homedir, "~") : authPath
+      const database = yield* modelsDev.get()
       UI.empty()
-      yield* Prompt.intro("Environment")
-
-      for (const { provider, envVar } of activeEnvVars) {
-        yield* Prompt.log.info(`${provider} ${UI.Style.TEXT_DIM}${envVar}`)
+      yield* Prompt.intro(`Credentials ${UI.Style.TEXT_DIM}${displayPath}`)
+      for (const [providerID, result] of results) {
+        const name = globalConfig.provider?.[providerID]?.name ?? database[providerID]?.name ?? providerID
+        yield* Prompt.log.info(`${name} ${UI.Style.TEXT_DIM}${result.type}`)
       }
-
-      yield* Prompt.outro(`${activeEnvVars.length} environment variable` + (activeEnvVars.length === 1 ? "" : "s"))
+      yield* Prompt.outro(`${results.length} credentials`)
     }
+  }),
+})
+
+export const ProvidersAddCommand = effectCmd({
+  command: "add",
+  describe: "add a custom self-hosted OpenAI-compatible provider",
+  instance: false,
+  handler: Effect.fn("Cli.providers.add")(function* () {
+    const cfgSvc = yield* Config.Service
+
+    UI.empty()
+    yield* Prompt.intro("Add provider (OpenAI-Compatible)")
+
+    const name = (yield* promptValue(
+      yield* Prompt.text({
+        message: "Provider name",
+        placeholder: "Ex.: Meu vLLM, LocalAI, Ollama",
+        validate: (v) => (v && v.trim().length > 0 ? undefined : "Required"),
+      }),
+    )).trim()
+
+    const baseURL = (yield* promptValue(
+      yield* Prompt.text({
+        message: "Base URL",
+        placeholder: "http://127.0.0.1:8000/v1",
+        validate: (v) =>
+          v && isValidProviderBaseURL(v) ? undefined : "Informe uma URL válida começando com http:// ou https://",
+      }),
+    )).trim()
+
+    const modelsInput = yield* promptValue(
+      yield* Prompt.text({
+        message: "Model IDs (optional, comma-separated; leave empty to auto-detect via /v1/models)",
+        placeholder: "Leave empty to auto-detect",
+      }),
+    )
+
+    const apiKey = (yield* promptValue(
+      yield* Prompt.password({
+        message: "API key (optional, press Enter to skip)",
+      }),
+    )).trim()
+
+    const globalConfig = yield* cfgSvc.getGlobal()
+    const providerID = deriveCustomProviderID(name, Object.keys(globalConfig.provider ?? {}))
+    const modelIDs = parseProviderModelList(modelsInput)
+
+    const entry: ConfigProviderV1.Info = {
+      npm: "@ai-sdk/openai-compatible",
+      name,
+      options: { baseURL },
+      ...(modelIDs.length > 0 ? { models: Object.fromEntries(modelIDs.map((id) => [id, { name: id }])) } : {}),
+    }
+
+    yield* cfgSvc.upsertProvider(providerID, entry)
+    if (apiKey) {
+      yield* put(providerID, { type: "api", key: apiKey })
+    }
+    yield* Prompt.outro(`Provider "${name}" (${providerID}) added`)
+  }),
+})
+
+export const ProvidersEditCommand = effectCmd({
+  command: "edit [provider]",
+  describe: "edit a configured provider",
+  builder: (yargs) =>
+    yargs.positional("provider", {
+      describe: "provider id or name to edit",
+      type: "string",
+    }),
+  instance: false,
+  handler: Effect.fn("Cli.providers.edit")(function* (args) {
+    const authSvc = yield* Auth.Service
+    const cfgSvc = yield* Config.Service
+
+    UI.empty()
+    yield* Prompt.intro("Edit provider")
+    const globalConfig = yield* cfgSvc.getGlobal()
+    const configured = Object.entries(globalConfig.provider ?? {})
+    if (configured.length === 0) {
+      yield* Prompt.log.error("Nenhum provedor configurado.")
+      return
+    }
+
+    const providerID = args.provider
+      ? configured.find(
+          ([id, entry]) => id === args.provider || entry.name?.toLowerCase() === args.provider?.toLowerCase(),
+        )?.[0]
+      : yield* promptValue(
+          yield* Prompt.autocomplete({
+            message: "Select provider",
+            maxItems: 8,
+            options: configured.map(([id, entry]) => ({
+              label: `${entry.name ?? id} (${id})`,
+              value: id,
+              hint: typeof entry.options?.baseURL === "string" ? entry.options.baseURL : entry.api,
+            })),
+          }),
+        )
+
+    if (!providerID) return yield* fail(`Unknown configured provider "${args.provider}"`)
+    const existing = globalConfig.provider?.[providerID]
+    if (!existing) return yield* fail(`Unknown configured provider "${providerID}"`)
+
+    const currentBaseURL =
+      typeof existing.options?.baseURL === "string" ? existing.options.baseURL : (existing.api ?? "")
+    const currentModels = Object.keys(existing.models ?? {}).join(", ")
+
+    const name = (yield* promptValue(
+      yield* Prompt.text({
+        message: "Provider name",
+        initialValue: existing.name ?? providerID,
+        validate: (v) => (v && v.trim().length > 0 ? undefined : "Required"),
+      }),
+    )).trim()
+
+    const baseURL = (yield* promptValue(
+      yield* Prompt.text({
+        message: "Base URL",
+        initialValue: currentBaseURL,
+        validate: (v) =>
+          v && isValidProviderBaseURL(v) ? undefined : "Informe uma URL válida começando com http:// ou https://",
+      }),
+    )).trim()
+
+    const modelsInput = yield* promptValue(
+      yield* Prompt.text({
+        message: "Model IDs (comma-separated; leave empty to auto-detect via /v1/models)",
+        initialValue: currentModels,
+      }),
+    )
+
+    const apiKeyInput = (yield* promptValue(
+      yield* Prompt.password({
+        message: "New API key (leave empty to keep current, or type '-' to remove)",
+      }),
+    )).trim()
+
+    const modelIDs = parseProviderModelList(modelsInput)
+    const { models: _oldModels, ...rest } = existing
+    const options = { ...existing.options, baseURL }
+    if (apiKeyInput === "-") delete options.apiKey
+
+    const next: ConfigProviderV1.Info = {
+      ...rest,
+      npm: existing.npm ?? "@ai-sdk/openai-compatible",
+      name,
+      options,
+      ...(modelIDs.length > 0
+        ? { models: Object.fromEntries(modelIDs.map((id) => [id, existing.models?.[id] ?? { name: id }])) }
+        : {}),
+    }
+
+    yield* cfgSvc.upsertProvider(providerID, next)
+    if (apiKeyInput === "-") {
+      yield* Effect.orDie(authSvc.remove(providerID))
+    }
+    if (apiKeyInput && apiKeyInput !== "-") {
+      yield* put(providerID, { type: "api", key: apiKeyInput })
+    }
+    yield* Prompt.outro(`Provider "${name}" (${providerID}) updated`)
+  }),
+})
+
+export const ProvidersRemoveCommand = effectCmd({
+  command: "remove [provider]",
+  aliases: ["rm", "delete"],
+  describe: "remove a configured provider",
+  builder: (yargs) =>
+    yargs.positional("provider", {
+      describe: "provider id or name to remove",
+      type: "string",
+    }),
+  instance: false,
+  handler: Effect.fn("Cli.providers.remove")(function* (args) {
+    const authSvc = yield* Auth.Service
+    const cfgSvc = yield* Config.Service
+
+    UI.empty()
+    yield* Prompt.intro("Remove provider")
+    const globalConfig = yield* cfgSvc.getGlobal()
+    const configured = Object.entries(globalConfig.provider ?? {})
+    if (configured.length === 0) {
+      yield* Prompt.log.error("Nenhum provedor configurado.")
+      return
+    }
+
+    const providerID = args.provider
+      ? configured.find(
+          ([id, entry]) => id === args.provider || entry.name?.toLowerCase() === args.provider?.toLowerCase(),
+        )?.[0]
+      : yield* promptValue(
+          yield* Prompt.autocomplete({
+            message: "Select provider to remove",
+            maxItems: 8,
+            options: configured.map(([id, entry]) => ({
+              label: `${entry.name ?? id} (${id})`,
+              value: id,
+              hint: typeof entry.options?.baseURL === "string" ? entry.options.baseURL : entry.api,
+            })),
+          }),
+        )
+
+    if (!providerID) return yield* fail(`Unknown configured provider "${args.provider}"`)
+    yield* cfgSvc.removeProvider(providerID)
+    yield* Effect.orDie(authSvc.remove(providerID))
+    yield* Prompt.outro(`Provider "${providerID}" removed`)
   }),
 })
 
@@ -363,28 +580,18 @@ export const ProvidersLoginCommand = effectCmd({
 
     const allProviders = yield* modelsDev.get()
     const configured = config.provider ?? {}
-    const selfHosted = {
-      llamacpp: { id: "llamacpp", name: "Llama.cpp (Local)" },
-      lmstudio: { id: "lmstudio", name: "LM Studio (Local)" },
-      ollama: { id: "ollama", name: "Ollama (Local)" },
-    } as const
     const providers: Record<string, { id: string; name: string }> = {}
     const isAllowed = (id: string) =>
       (!enabled || enabled.has(id)) &&
       !disabled.has(id) &&
-      (id in selfHosted || id in configured || (enabled !== undefined && enabled.has(id)))
+      (id in configured || (enabled !== undefined && enabled.has(id)))
 
     for (const [key, value] of Object.entries(allProviders)) {
       if (!isAllowed(key)) continue
-      const preset = selfHosted[key as keyof typeof selfHosted]
       providers[key] = {
         id: key,
-        name: configured[key]?.name ?? preset?.name ?? value.name ?? key,
+        name: configured[key]?.name ?? value.name ?? key,
       }
-    }
-    for (const [key, preset] of Object.entries(selfHosted)) {
-      if (key in providers || !isAllowed(key)) continue
-      providers[key] = { id: preset.id, name: configured[key]?.name ?? preset.name }
     }
     for (const [key, entry] of Object.entries(configured)) {
       if (key in providers || !isAllowed(key)) continue
@@ -392,11 +599,6 @@ export const ProvidersLoginCommand = effectCmd({
     }
     const hooks = yield* pluginSvc.list()
 
-    const priority: Record<string, number> = {
-      llamacpp: 0,
-      lmstudio: 1,
-      ollama: 2,
-    }
     const pluginProviders = resolvePluginProviders({
       hooks,
       existingProviders: providers,
@@ -408,18 +610,14 @@ export const ProvidersLoginCommand = effectCmd({
       ...pipe(
         providers,
         values(),
-        sortBy(
-          (x) => priority[x.id] ?? 99,
-          (x) => x.name ?? x.id,
-        ),
+        sortBy((x) => x.name ?? x.id),
         map((x) => ({
           label: x.name,
           value: x.id,
-          hint: {
-            llamacpp: "http://127.0.0.1:8080/v1",
-            lmstudio: "http://127.0.0.1:1234/v1",
-            ollama: "http://127.0.0.1:11434/v1",
-          }[x.id],
+          hint:
+            typeof configured[x.id]?.options?.baseURL === "string"
+              ? configured[x.id]?.options?.baseURL
+              : configured[x.id]?.api,
         })),
       ),
       ...pluginProviders.map((x) => ({

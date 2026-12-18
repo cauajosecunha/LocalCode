@@ -6,29 +6,31 @@ import {
 } from "../../../../src/component/dialog-provider"
 
 describe("providerOptions", () => {
-  test("includes a synthetic OpenAI-Compatible option for self-hosted custom providers", () => {
-    expect(providerOptions([{ id: "llamacpp", name: "Llama.cpp (Local)" }]).at(-1)).toMatchObject({
-      title: "OpenAI-Compatible",
-      description: "Adicionar API auto-hospedada (vLLM, LocalAI, etc.)",
-      category: "Self-Hosted",
-    })
+  test("returns only the synthetic add-provider option when no providers are configured", () => {
+    expect(providerOptions([])).toEqual([
+      {
+        type: "custom",
+        title: "+ Adicionar provedor",
+        value: "__opencode_custom_provider__",
+        description: "Adicionar API auto-hospedada (OpenAI-Compatible)",
+        category: "Provedores",
+      },
+    ])
   })
 
-  test("groups built-in local engines under Self-Hosted and user-defined ones under Custom", () => {
-    expect(providerOptions([{ id: "meu-vllm", name: "Meu vLLM" }])[0]?.category).toBe("Custom")
-    expect(providerOptions([{ id: "llamacpp", name: "Llama.cpp (Local)" }])[0]?.category).toBe("Self-Hosted")
-  })
-
-  test("keeps self-hosted engines in priority order and sorts custom providers alphabetically", () => {
-    expect(
-      providerOptions([
-        { id: "ollama", name: "Ollama (Local)" },
-        { id: "custom-z", name: "Zebra Local" },
-        { id: "llamacpp", name: "Llama.cpp (Local)" },
-        { id: "custom-a", name: "Alpha Local" },
-        { id: "lmstudio", name: "LM Studio (Local)" },
-      ]).map((option) => option.value),
-    ).toEqual(["llamacpp", "lmstudio", "ollama", "custom-a", "custom-z", "__opencode_custom_provider__"])
+  test("groups all user-defined providers under Provedores configurados and sorts alphabetically", () => {
+    const options = providerOptions([
+      { id: "custom-z", name: "Zebra Local" },
+      { id: "custom-a", name: "Alpha Local" },
+    ])
+    expect(options.map((option) => option.value)).toEqual([
+      "custom-a",
+      "custom-z",
+      "__opencode_custom_provider__",
+    ])
+    expect(options[0]?.category).toBe("Provedores configurados")
+    expect(options[1]?.category).toBe("Provedores configurados")
+    expect(options[2]?.category).toBe("Ações")
   })
 
   test("does not collide with a configured provider named other", () => {

@@ -18,6 +18,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/
 import { EffectFlock } from "@opencode-ai/core/util/effect-flock"
 import { containsPath, type InstanceContext } from "../project/instance-context"
 import { ConfigV1 } from "@opencode-ai/core/v1/config/config"
+import { ConfigProviderV1 } from "@opencode-ai/core/v1/config/provider"
 import { RemoteAuthError } from "@opencode-ai/core/v1/config/error"
 import { ConfigPermissionV1 } from "@opencode-ai/core/v1/config/permission"
 import { ConfigPluginV1 } from "@opencode-ai/core/v1/config/plugin"
@@ -121,6 +122,11 @@ export interface Interface {
   readonly getGlobal: () => Effect.Effect<Info>
   readonly update: (config: Info) => Effect.Effect<void>
   readonly updateGlobal: (config: Info) => Effect.Effect<{ info: Info; changed: boolean }>
+  readonly upsertProvider: (
+    providerID: string,
+    provider: ConfigProviderV1.Info,
+  ) => Effect.Effect<{ info: Info; changed: boolean }>
+  readonly removeProvider: (providerID: string) => Effect.Effect<{ info: Info; changed: boolean }>
   readonly invalidate: () => Effect.Effect<void>
   readonly directories: () => Effect.Effect<string[]>
   readonly waitForDependencies: () => Effect.Effect<void>
@@ -547,6 +553,23 @@ const layer = Layer.effect(
       yield* invalidateGlobal
     })
 
+    const writeGlobalRaw = Effect.fnUntraced(function* (mutate: (current: Record<string, unknown>) => void) {
+      const file = globalConfigFile()
+      const before = (yield* readConfigFile(file)) ?? "{}"
+      const parsed = ConfigParse.jsonc(before, file)
+      const current = isRecord(parsed) ? { ...parsed } : {}
+      ConfigParse.schema(ConfigV1.Info, ConfigV2Compat.lower(normalizeLoadedConfig(current), file).value, file)
+      mutate(current)
+      const serialized = JSON.stringify(current, null, 2)
+      const next = yield* decodeConfig(current, file)
+      const changed = serialized !== before
+      if (changed) {
+        yield* fs.writeWithDirs(file, serialized).pipe(Effect.orDie)
+        yield* invalidate()
+      }
+      return { info: next, changed }
+    })
+
     const updateGlobal = Effect.fn("Config.updateGlobal")(function* (config: Info) {
       const file = globalConfigFile()
       const before = (yield* readConfigFile(file)) ?? "{}"
@@ -559,10 +582,38 @@ const layer = Layer.effect(
       const next = yield* decodeConfig(merged, file)
       const changed = serialized !== before
       if (changed) {
-        yield* fs.writeFileString(file, serialized).pipe(Effect.orDie)
+        yield* fs.writeWithDirs(file, serialized).pipe(Effect.orDie)
         yield* invalidate()
       }
       return { info: next, changed }
+    })
+
+    const upsertProvider = Effect.fn("Config.upsertProvider")(function* (
+      providerID: string,
+      provider: ConfigProviderV1.Info,
+    ) {
+      return yield* writeGlobalRaw((current) => {
+        const providers = isRecord(current.provider) ? { ...current.provider } : {}
+        providers[providerID] = provider
+        current.provider = providers
+      })
+    })
+
+    const removeProvider = Effect.fn("Config.removeProvider")(function* (providerID: string) {
+      return yield* writeGlobalRaw((current) => {
+        if (isRecord(current.provider)) {
+          const providers = { ...current.provider }
+          delete providers[providerID]
+          if (Object.keys(providers).length === 0) delete current.provider
+          if (Object.keys(providers).length > 0) current.provider = providers
+        }
+        if (typeof current.model === "string" && current.model.startsWith(`${providerID}/`)) {
+          delete current.model
+        }
+        if (typeof current.small_model === "string" && current.small_model.startsWith(`${providerID}/`)) {
+          delete current.small_model
+        }
+      })
     })
 
     return Service.of({
@@ -570,6 +621,8 @@ const layer = Layer.effect(
       getGlobal,
       update,
       updateGlobal,
+      upsertProvider,
+      removeProvider,
       invalidate,
       directories,
       waitForDependencies,

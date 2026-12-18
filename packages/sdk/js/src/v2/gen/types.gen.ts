@@ -2472,6 +2472,11 @@ export type PermissionNotFoundError = {
   message: string
 }
 
+export type ProviderCrudError = {
+  name: "BadRequest" | "ProviderNotFound" | "ProviderAlreadyExists" | "ProviderProjectScoped"
+  message: string
+}
+
 export type ProviderAuthMethod = {
   type: "oauth" | "api"
   label: string
@@ -9216,6 +9221,158 @@ export type ProviderListResponses = {
 }
 
 export type ProviderListResponse = ProviderListResponses[keyof ProviderListResponses]
+
+export type ProviderCreateData = {
+  body?: {
+    id?: string
+    name: string
+    baseURL: string
+    models?: Array<string>
+    apiKey?: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/provider"
+}
+
+export type ProviderCreateErrors = {
+  /**
+   * ProviderCrudError | InvalidRequestError
+   */
+  400: ProviderCrudError | InvalidRequestError
+}
+
+export type ProviderCreateError = ProviderCreateErrors[keyof ProviderCreateErrors]
+
+export type ProviderCreateResponses = {
+  /**
+   * Created custom provider
+   */
+  200: {
+    id: string
+    name: string
+    npm: string
+    baseURL: string
+    models: Array<string>
+    hasApiKey: boolean
+    source: "global" | "project"
+  }
+}
+
+export type ProviderCreateResponse = ProviderCreateResponses[keyof ProviderCreateResponses]
+
+export type ProviderConfiguredData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/provider/configured"
+}
+
+export type ProviderConfiguredErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type ProviderConfiguredError = ProviderConfiguredErrors[keyof ProviderConfiguredErrors]
+
+export type ProviderConfiguredResponses = {
+  /**
+   * Configured custom providers
+   */
+  200: Array<{
+    id: string
+    name: string
+    npm: string
+    baseURL: string
+    models: Array<string>
+    hasApiKey: boolean
+    source: "global" | "project"
+  }>
+}
+
+export type ProviderConfiguredResponse = ProviderConfiguredResponses[keyof ProviderConfiguredResponses]
+
+export type ProviderRemoveData = {
+  body?: never
+  path: {
+    providerID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/provider/{providerID}"
+}
+
+export type ProviderRemoveErrors = {
+  /**
+   * ProviderCrudError | InvalidRequestError
+   */
+  400: ProviderCrudError | InvalidRequestError
+}
+
+export type ProviderRemoveError = ProviderRemoveErrors[keyof ProviderRemoveErrors]
+
+export type ProviderRemoveResponses = {
+  /**
+   * Provider deleted
+   */
+  200: boolean
+}
+
+export type ProviderRemoveResponse = ProviderRemoveResponses[keyof ProviderRemoveResponses]
+
+export type ProviderUpdateData = {
+  body?: {
+    name?: string
+    baseURL?: string
+    models?: Array<string>
+    apiKey?: string
+    clearApiKey?: boolean
+  }
+  path: {
+    providerID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/provider/{providerID}"
+}
+
+export type ProviderUpdateErrors = {
+  /**
+   * ProviderCrudError | InvalidRequestError
+   */
+  400: ProviderCrudError | InvalidRequestError
+}
+
+export type ProviderUpdateError = ProviderUpdateErrors[keyof ProviderUpdateErrors]
+
+export type ProviderUpdateResponses = {
+  /**
+   * Updated custom provider
+   */
+  200: {
+    id: string
+    name: string
+    npm: string
+    baseURL: string
+    models: Array<string>
+    hasApiKey: boolean
+    source: "global" | "project"
+  }
+}
+
+export type ProviderUpdateResponse = ProviderUpdateResponses[keyof ProviderUpdateResponses]
 
 export type ProviderAuthData = {
   body?: never
